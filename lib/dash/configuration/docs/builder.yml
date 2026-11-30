@@ -21,6 +21,12 @@ builder:
   #
   # The connection string for a remote builder. If supplied, dash will use this
   # for builds that do not match the local architecture of the deployment host.
+  #
+  # The connection to the builder does not go through `ssh.proxy` or
+  # `ssh.proxy_command`, which are for the hosts dash deploys to. A builder that
+  # must itself be reached through a jump host says so in `~/.ssh/config`
+  # (`ProxyJump`). The docker SSH context that buildx uses for the builder reads
+  # that file too.
   remote: ssh://docker@docker-builder
 
   # Local

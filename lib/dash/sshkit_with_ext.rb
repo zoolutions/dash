@@ -183,13 +183,18 @@ class SSHKit::Backend::Netssh
 
   module LimitConcurrentStartsInstance
     private
+      # A host can opt out of a global option by setting it to nil (the remote builder sets
+      # `proxy: nil` so it doesn't inherit `ssh.proxy`). The nil stays on the host so every
+      # later merge still overrides the global, but it never reaches Net::SSH.start: net-ssh
+      # merges explicit options over ~/.ssh/config, so a nil would also discard what the
+      # operator configured for that host there (and net-ssh warns about nil options).
       def with_ssh(&block)
         host.ssh_options = self.class.config.ssh_options.merge(host.ssh_options || {})
         self.class.pool.with(
           method(:connect_ssh),
           String(host.hostname),
           host.username,
-          host.netssh_options,
+          host.netssh_options.compact,
           &block
         )
       end

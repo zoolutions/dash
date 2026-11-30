@@ -652,7 +652,54 @@ class CliBuildTest < CliTestCase
     end
   end
 
+  test "remote builder connection does not go through ssh.proxy, the deploy hosts still do" do
+    DASH.configure config_file: Pathname.new(File.expand_path("test/fixtures/deploy_with_remote_builder_and_ssh_proxy.yml"))
+
+    builder_host = nil
+    cli = Dash::Cli::Build.new
+    cli.stubs(:on).with { |host, *| builder_host = host; true }
+    cli.send(:connect_to_remote_host, DASH.config.builder.remote)
+
+    assert_equal "1.1.1.5", builder_host.hostname
+
+    builder_options = netssh_options_for(builder_host)
+    assert_equal "app", builder_options[:user]
+    # Absent, not nil: net-ssh merges explicit options over ~/.ssh/config, so a nil would
+    # also discard a ProxyJump the operator configured for the builder there.
+    assert_not builder_options.key?(:proxy), "builder connection carries proxy: #{builder_options[:proxy].class}"
+    # SSHKit runs with_ssh once per command on the same host object; the opt-out must survive.
+    assert_not netssh_options_for(builder_host).key?(:proxy), "second command on the builder inherited ssh.proxy"
+
+    deploy_options = netssh_options_for(SSHKit::Host.new("1.1.1.1"))
+    assert_kind_of Net::SSH::Proxy::Jump, deploy_options[:proxy]
+    assert_equal "root@bastion.example.com", deploy_options[:proxy].jump_proxies
+  end
+
+  test "local registry forward to the remote builder does not go through ssh.proxy" do
+    port_forwarding_mock = mock("port_forwarding")
+    port_forwarding_mock.expects(:forward).yields
+    Dash::Cli::Build::PortForwarding.expects(:new)
+      .with([ "1.1.1.5" ], 5000, Not(has_key(:proxy)))
+      .returns(port_forwarding_mock)
+
+    DASH.configure config_file: Pathname.new(File.expand_path("test/fixtures/deploy_with_local_registry_remote_builder_and_ssh_proxy.yml"))
+
+    yielded = false
+    Dash::Cli::Build.new.send(:forward_local_registry_port_for_remote_builder) { yielded = true }
+
+    assert yielded
+  end
+
   private
+    # The options SSHKit would hand to Net::SSH.start for this host, through the real
+    # with_ssh (lib/dash/sshkit_with_ext.rb), which merges the global ssh options in.
+    def netssh_options_for(host)
+      options = nil
+      SSHKit::Backend::Netssh.pool.stubs(:with).with { |_connect, _hostname, _user, netssh_options| options = netssh_options; true }
+      SSHKit::Backend::Netssh.new(host).send(:with_ssh) { }
+      options
+    end
+
     def assert_local_registry_started_before_push(fixture:, remote_host:)
       with_build_directory do |build_directory|
         Dash::Commands::Hook.any_instance.stubs(:hook_exists?).returns(true)
