@@ -29,10 +29,15 @@ ssh:
 
   # Proxy host
   #
+  # Used for the hosts dash deploys to, not for a remote builder (`builder.remote`),
+  # which is reached as its URL says.
+  #
   # Specified in the form <host> or <user>@<host>:
   proxy: root@proxy-host
 
   # Proxy command
+  #
+  # Like `proxy`, not used for a remote builder.
   #
   # A custom proxy command, required for older versions of SSH:
   proxy_command: "ssh -W %h:%p user@proxy"
