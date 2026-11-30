@@ -25,7 +25,8 @@ builder:
   # The connection to the builder does not go through `ssh.proxy` or
   # `ssh.proxy_command`, which are for the hosts dash deploys to. A builder that
   # must itself be reached through a jump host says so in `~/.ssh/config`
-  # (`ProxyJump`), which the docker context buildx uses for it reads too.
+  # (`ProxyJump`). The docker SSH context that buildx uses for the builder reads
+  # that file too.
   remote: ssh://docker@docker-builder
 
   # Local
