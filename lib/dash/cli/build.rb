@@ -237,9 +237,9 @@ class Dash::Cli::Build < Dash::Cli::Base
     def connect_to_remote_host(remote_host)
       remote_uri = URI.parse(remote_host)
       if remote_uri.scheme == "ssh"
-        # `ssh.proxy` is how dash reaches the hosts it deploys to. The builder is reached as
-        # its URL says (plus ~/.ssh/config), like the docker context buildx uses for it, so
-        # `proxy: nil` stops the global jump host from being merged in.
+        # `ssh.proxy` is how dash reaches the hosts it deploys to, not the builder. Like the
+        # docker context buildx uses for it, the builder connection takes its jump host (if
+        # any) from ~/.ssh/config, so `proxy: nil` stops the global one from being merged in.
         host = SSHKit::Host.new(
           hostname: remote_uri.host,
           ssh_options: { user: remote_uri.user, port: remote_uri.port }.compact.merge(proxy: nil)

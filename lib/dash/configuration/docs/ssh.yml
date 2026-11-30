@@ -29,8 +29,7 @@ ssh:
 
   # Proxy host
   #
-  # Used for the hosts dash deploys to, not for a remote builder (`builder.remote`),
-  # which is reached as its URL says.
+  # Used for the hosts dash deploys to, not for a remote builder (`builder.remote`).
   #
   # Specified in the form <host> or <user>@<host>:
   proxy: root@proxy-host
