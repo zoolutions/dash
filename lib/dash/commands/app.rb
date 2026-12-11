@@ -147,11 +147,31 @@ class Dash::Commands::App < Dash::Commands::Base
 
   # Every running container of the role, each name followed by its `docker top` process
   # list - what Commands::App.worker_counts counts the live workers in. `docker top` needs
-  # a PID column, so `args` alone is refused.
+  # a PID column, so `args` alone is refused. A container that cannot be listed (one
+  # restarting) is a name with no processes, never a failed command.
   def worker_processes
     pipe \
       active_containers,
-      [ :while, :read, "name;", :do, :echo, "\"#{WORKER_CONTAINER_MARKER} $name\";", :docker, :top, "\"$name\"", "-o", "pid,args;", :done ]
+      [ :while, :read, "name;", :do, :echo, "\"#{WORKER_CONTAINER_MARKER} $name\";", :docker, :top, "\"$name\"", "-o", "pid,args", "||", "true;", :done ]
+  end
+
+  # Where `dash scale workers` leaves the count it set on this host, so the next deploy
+  # boots with it: under the app directory, so it is per service and destination, and
+  # `dash app remove` takes it away.
+  def workers_record_path
+    File.join(config.app_directory, "workers", role.name)
+  end
+
+  def write_workers_record(count)
+    combine make_directory_for(workers_record_path), write([ :echo, count.to_i ], workers_record_path)
+  end
+
+  def remove_workers_record
+    [ :rm, "-f", workers_record_path ]
+  end
+
+  def read_workers_record
+    [ :cat, workers_record_path, "2>", "/dev/null" ]
   end
 
   # Sends a `workers/signals` signal to the app server's master: PID 1 with `docker kill`,
@@ -269,18 +289,24 @@ class Dash::Commands::App < Dash::Commands::Base
     make_directory role.env_directory
   end
 
-  # What a role with `workers:` adds to the same round trip: every running container's
-  # processes (the live worker count), then the host's CPUs and memory. Nothing for a role
-  # without it, whose capture stays exactly what it was.
+  # What a role with `workers:` adds to the same round trip: the count `dash scale workers`
+  # recorded, every running container's processes (the live worker count), then the host's
+  # CPUs and memory. Nothing for a role without it, whose capture stays exactly what it was.
   def worker_state
     return [] unless role.workers
 
     [ [ :echo, BOOT_STATE_SEPARATOR ], worker_snapshot ]
   end
 
-  # Every running container's processes, then the host's CPUs and memory, in one round trip.
+  # The recorded count, every running container's processes, then the host's CPUs and
+  # memory, in one round trip (Dash::Cli::App::WorkerPlan.parse_snapshot).
   def worker_snapshot
-    chain worker_processes, [ :echo, BOOT_STATE_SEPARATOR ], Dash::Commands::Server.new(config).stats
+    chain \
+      read_workers_record,
+      [ :echo, BOOT_STATE_SEPARATOR ],
+      worker_processes,
+      [ :echo, BOOT_STATE_SEPARATOR ],
+      Dash::Commands::Server.new(config).stats
   end
 
   private

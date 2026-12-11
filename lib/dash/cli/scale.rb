@@ -30,25 +30,31 @@ class Dash::Cli::Scale < Dash::Cli::Base
     end
   end
 
-  desc "workers ROLE COUNT", "Run COUNT worker processes in every container of ROLE, with the app server's signals (or a re-boot at the running version)"
+  desc "workers ROLE COUNT", "Run COUNT worker processes in every container of ROLE, with the app server's signals (or a re-boot at the running version); COUNT auto goes back to the computed count"
   option :timeout, type: :numeric, default: 30, desc: "Seconds to wait for a container to reach COUNT before its host is re-booted instead"
   def workers(role_name, count)
     role = scalable_role(role_name)
+    return forget_workers(role) if count == "auto"
+
     count = Integer(count, 10)
     ensure_workers_within_bounds(role, count)
+    ensure_workers_not_hand_set(role)
 
     modify(lock: true) do
       hosts = in_scope(role.hosts)
       running = running_replicas(role).slice(*hosts).reject { |_host, replicas| replicas.empty? }
       raise Dash::Cli::BootError, "Nothing of #{role} runs on #{hosts.join(", ")} to change, deploy it first" if running.empty?
 
+      containers = running.to_h { |host, replicas| [ host, replicas.to_h { |replica, version| [ role.replica_name(replica, version), version ] } ] }
+      signal = Dash::Cli::Scale::WorkersSignal.new(self, role, count: count, timeout: options[:timeout]) if role.workers.signals?
+      snapshots = signal&.preflight!(containers)
+
       run_hook "pre-scale-workers", role: role.name, hosts: running.keys.join(","), workers: count.to_s
 
-      containers = running.to_h { |host, replicas| [ host, replicas.to_h { |replica, version| [ role.replica_name(replica, version), version ] } ] }
-      reboot = role.workers.signals? ? Dash::Cli::Scale::WorkersSignal.new(self, role, count: count, timeout: options[:timeout]).run(containers) : running.keys
+      reboot = signal ? signal.run(containers, snapshots) : running.keys
 
       if reboot.any?
-        say "Re-booting #{role} on #{reboot.join(", ")}: #{role.workers.signals? ? "it did not answer its signals" : "signals: false"}", :yellow
+        say "Re-booting #{role} on #{reboot.join(", ")}: #{signal ? "it did not answer its signals" : "signals: false"}", :yellow
         Dash::Cli::Scale::WorkersReboot.new(self, role, count: count).run(reboot.to_h { |host| [ host, host_version(role, running[host]) ] })
       end
 
@@ -155,10 +161,34 @@ class Dash::Cli::Scale < Dash::Cli::Base
     end
 
     def ensure_workers_within_bounds(role, count)
-      workers = role.workers || raise(ArgumentError, "#{role} has no workers: block in deploy.yml, so dash does not know which variable sets its worker count")
+      workers = ensure_workers(role)
 
       unless count >= workers.min && (workers.max.nil? || count <= workers.max)
         raise ArgumentError, "#{role} runs #{workers.min} to #{workers.max || "any number of"} workers per container, not #{count}"
+      end
+    end
+
+    def ensure_workers(role)
+      role.workers || raise(ArgumentError, "#{role} has no workers: block in deploy.yml, so dash does not know which variable sets its worker count")
+    end
+
+    # A count set by hand in the role's env wins over the one dash sets, so a change would
+    # not hold past the next re-boot or deploy.
+    def ensure_workers_not_hand_set(role)
+      if (host = in_scope(role.hosts).find { |host| role.hand_set_workers(host) })
+        raise ArgumentError, "#{role.workers.env} is set in the env of #{role} on #{host}, which wins over dash scale workers: remove it from env first"
+      end
+    end
+
+    # `dash scale workers ROLE auto`: removes the recorded count, so the next deploy sizes
+    # each host from its CPUs and memory again. The running containers keep what they run.
+    def forget_workers(role)
+      ensure_workers(role)
+
+      modify(lock: true) do
+        hosts = in_scope(role.hosts)
+        on(hosts) { |host| execute *DASH.app(role: role, host: host).remove_workers_record }
+        say "#{role}'s next deploy sizes the workers of #{hosts.join(", ")} from its CPUs and memory", :magenta
       end
     end
 
@@ -314,7 +344,8 @@ class Dash::Cli::Scale < Dash::Cli::Base
     def print_workers(workers)
       workers[:hosts].each do |host, plan|
         facts = [ ("#{plan[:cpus]} CPUs" if plan[:cpus]), ("fit #{plan[:fit]}" if plan[:fit]) ].compact.join(", ")
-        say format("  %-20s %s", host, "#{workers[:env]}: a deploy boots #{plan[:target] || "?"} (computed #{plan[:computed]}#{", #{facts}" if facts.present?})")
+        source = plan[:recorded] ? "set by dash scale workers, computed #{plan[:computed]}" : "computed #{plan[:computed]}"
+        say format("  %-20s %s", host, "#{workers[:env]}: a deploy boots #{plan[:target] || "?"} (#{source}#{", #{facts}" if facts.present?})")
       end
     end
 

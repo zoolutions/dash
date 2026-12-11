@@ -119,7 +119,7 @@ class MainTest < IntegrationTest
     second_version = update_app_rev
 
     output = kamal :redeploy, "-d", "workers", capture: true
-    assert_match "Booting workers on vm3 with 1 worker in WEB_CONCURRENCY (running 1;", output
+    assert_match "Booting workers on vm3 with 1 worker in WEB_CONCURRENCY (set by dash scale workers;", output
     assert_equal 1, live_workers(:vm3, "app_with_roles-workers-workers-#{second_version}")
   end
 

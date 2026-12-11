@@ -105,7 +105,7 @@ class CliScaleWorkersTest < CliTestCase
     stub_running "1.1.1.2" => [ "app-jobs-abc", "app-jobs.2-abc" ]
     SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
       .with { |*args| args.join(" ").include?(SEPARATOR) }
-      .returns([ "c1", "abc", "app-jobs-abc\napp-jobs.2-abc", "c2", "", "", "4", "", "", "", "" ].join("\n#{SEPARATOR}\n"))
+      .returns([ "c1", "abc", "app-jobs-abc\napp-jobs.2-abc", "c2", "", "", "", "4", "", "", "", "" ].join("\n#{SEPARATOR}\n"))
 
     run_command("workers", "jobs", "3").tap do |output|
       assert_match "Re-booting jobs on 1.1.1.2: signals: false", output
@@ -124,6 +124,97 @@ class CliScaleWorkersTest < CliTestCase
     Dash::Cli::Scale.any_instance.expects(:run_hook).with("post-scale-workers", role: "web", hosts: "1.1.1.1", workers: "3")
 
     run_command("workers", "web", "3")
+  end
+
+  test "workers records the count on each host it changed, for the next deploy" do
+    stub_running "1.1.1.1" => [ "app-web-123" ]
+    stub_processes "1.1.1.1", { "app-web-123" => 2 }
+    stub_wait "app-web-123", reached: 4
+
+    assert_match "mkdir -p .dash/apps/app/workers && echo 4 > .dash/apps/app/workers/web", run_command("workers", "web", "4")
+  end
+
+  test "a host re-booted with the count records it too" do
+    stub_running "1.1.1.1" => [ "app-web-123" ]
+    stub_processes "1.1.1.1", { "app-web-123" => 0 }
+    stub_web_boot_state
+
+    run_command("workers", "web", "3").tap do |output|
+      assert_match '--env WEB_CONCURRENCY="3"', output
+      assert_match "echo 3 > .dash/apps/app/workers/web", output
+    end
+  end
+
+  test "a host that did not reach the count records nothing before its re-boot" do
+    stub_running "1.1.1.1" => [ "app-web-123" ]
+    stub_processes "1.1.1.1", { "app-web-123" => 2 }
+    stub_wait "app-web-123", reached: 2
+    stub_web_boot_state
+
+    output = run_command("workers", "web", "4")
+    assert_operator output.index("echo 4 > .dash/apps/app/workers/web"), :>, output.index("docker run --detach")
+  end
+
+  test "workers auto forgets the recorded count, so the next deploy sizes each host afresh" do
+    run_command("workers", "web", "auto").tap do |output|
+      assert_match "rm -f .dash/apps/app/workers/web", output
+      assert_no_match(/docker kill|docker run/, output)
+      assert_match "web's next deploy sizes the workers of 1.1.1.1 from its CPUs and memory", output
+    end
+  end
+
+  test "workers refuses a role whose env sets the variable by hand, before anything runs" do
+    Dash::Cli::Scale.any_instance.expects(:run_hook).never
+
+    error = assert_raises(ArgumentError) { run_command("workers", "web", "3", config: :with_workers_hand_set) }
+    assert_equal "WEB_CONCURRENCY is set in the env of web on 1.1.1.1, which wins over dash scale workers: remove it from env first", error.message
+  end
+
+  test "workers refuses a hand-set secret on a role that re-boots too" do
+    Dash::Configuration::Role.any_instance.stubs(:hand_set_workers).returns(:secret)
+
+    error = assert_raises(ArgumentError) { run_command("workers", "jobs", "2") }
+    assert_match "JOB_CONCURRENCY is set in the env of jobs on 1.1.1.2", error.message
+  end
+
+  test "more workers than the host has free refuse before any signal or hook" do
+    stub_running "1.1.1.1" => [ "app-web-123" ]
+    stub_processes "1.1.1.1", { "app-web-123" => 2 }, total_gib: 4, available_gib: 2
+    Dash::Cli::Scale.any_instance.stubs(:run_hook)
+    Dash::Cli::Scale.any_instance.expects(:run_hook).with { |hook, **| hook == "pre-scale-workers" }.never
+
+    error = assert_raises(Dash::Cli::BootError) { run_command("workers", "web", "4") }
+    assert_equal "web on 1.1.1.1 needs 1.8 GiB for 2 more workers (2 × 900 MiB), but 1.4 GiB is free: " \
+      "2.0 GiB available less 15% headroom (614 MiB of 4.0 GiB). Lower the count, free memory on 1.1.1.1, or set boot/memory_check: warn", error.message
+  end
+
+  test "fewer workers need no memory" do
+    stub_running "1.1.1.1" => [ "app-web-123" ]
+    stub_processes "1.1.1.1", { "app-web-123" => 3 }, total_gib: 4, available_gib: 0
+    stub_wait "app-web-123", reached: 1
+
+    assert_match "web now runs 1 worker per container", run_command("workers", "web", "1")
+  end
+
+  test "boot/memory_check: warn signals anyway" do
+    stub_running "1.1.1.1" => [ "app-web-123" ]
+    stub_processes "1.1.1.1", { "app-web-123" => 2 }, total_gib: 4, available_gib: 2
+    stub_wait "app-web-123", reached: 4
+
+    run_command("workers", "web", "4", config: :with_workers_warn).tap do |output|
+      assert_match "needs 1.8 GiB for 2 more workers", output
+      assert_match "signalling anyway (boot/memory_check: warn)", output
+      assert_equal 2, output.scan("docker kill --signal=TTIN").size
+    end
+  end
+
+  test "a PID 1 master that ignores the signal is pointed at master: child" do
+    stub_running "1.1.1.1" => [ "app-web-123" ]
+    stub_processes "1.1.1.1", { "app-web-123" => 2 }
+    stub_wait "app-web-123", reached: 2
+    stub_web_boot_state
+
+    assert_match "if PID 1 is a supervisor (the image's CMD runs Thruster or tini), set workers/master: child", run_command("workers", "web", "4")
   end
 
   test "workers takes the deploy lock" do
@@ -154,11 +245,11 @@ class CliScaleWorkersTest < CliTestCase
 
   test "a new replica from scale set runs as many workers as its siblings" do
     stub_running "1.1.1.2" => [ "app-jobs-abc" ]
-    stub_processes "1.1.1.2", { "app-jobs-abc" => 3 }, pattern: "job worker"
+    stub_processes "1.1.1.2", { "app-jobs-abc" => 3 }, pattern: "job worker", recorded: 3
 
     run_command("set", "jobs", "2").tap do |output|
       assert_match %r{--name app-jobs.2-abc .*--env JOB_CONCURRENCY="3" }, output
-      assert_match "Scaling out jobs on 1.1.1.2 with 3 workers in JOB_CONCURRENCY (running 3;", output
+      assert_match "Scaling out jobs on 1.1.1.2 with 3 workers in JOB_CONCURRENCY (set by dash scale workers;", output
     end
   end
 
@@ -166,16 +257,16 @@ class CliScaleWorkersTest < CliTestCase
     SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
       .with { |*args| args.join(" ").include?("{{.Names}}\\t{{.Status}}") }
       .returns("app-web-123\tUp 2 hours\n")
-    stub_processes "1.1.1.1", { "app-web-123" => 3 }
+    stub_processes "1.1.1.1", { "app-web-123" => 3 }, recorded: 3
 
     run_command("status", "web").tap do |output|
       assert_match "123                  Up 2 hours  3 workers", output
-      assert_match "WEB_CONCURRENCY: a deploy boots 3 (computed 4, 4 CPUs)", output
+      assert_match "WEB_CONCURRENCY: a deploy boots 3 (set by dash scale workers, computed 4, 4 CPUs)", output
     end
 
     json = JSON.parse(run_command("status", "web", "--json"))["roles"].first
     assert_equal 3, json["hosts"]["1.1.1.1"].first["workers"]
-    assert_equal({ "target" => 3, "computed" => 4, "fit" => nil, "cpus" => 4, "memory_bytes" => nil }, json["workers"]["hosts"]["1.1.1.1"])
+    assert_equal({ "target" => 3, "recorded" => 3, "computed" => 4, "fit" => nil, "cpus" => 4, "memory_bytes" => nil }, json["workers"]["hosts"]["1.1.1.1"])
     assert_equal [ "WEB_CONCURRENCY", 1, 8 ], json["workers"].values_at("env", "min", "max")
   end
 
@@ -202,15 +293,16 @@ class CliScaleWorkersTest < CliTestCase
       end
     end
 
-    # The #worker_processes capture (alone, or as a #worker_snapshot's first section).
-    def stub_processes(host, counts, pattern: "cluster worker")
+    # A #worker_snapshot capture: the recorded count, each container's processes, the host's stats.
+    def stub_processes(host, counts, pattern: "cluster worker", recorded: nil, total_gib: nil, available_gib: total_gib)
       output = counts.map do |name, count|
         "#{MARKER} #{name}\nPID COMMAND\n1 master\n#{(1..count).map { |n| "#{n + 1} #{pattern} #{n}" }.join("\n")}"
       end.join("\n")
+      meminfo = total_gib ? "MemTotal: #{total_gib * GIB_KB} kB\nMemAvailable: #{available_gib * GIB_KB} kB" : ""
 
       SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
         .with { |*args| SSHKit::Backend.current.host.to_s == host && args.join(" ").include?("docker top \"$name\"") }
-        .returns(output + "\n#{SEPARATOR}\n0.1 0.1 0.1 1/1 1\n#{SEPARATOR}\n4\n#{SEPARATOR}\n\n#{SEPARATOR}\n\n#{SEPARATOR}\n\n#{SEPARATOR}\n1.0 1.0")
+        .returns([ recorded.to_s, output, "0.1 0.1 0.1 1/1 1", "4", meminfo, "", "", "1.0 1.0" ].join("\n#{SEPARATOR}\n"))
     end
 
     def stub_wait(container, reached:)
@@ -224,7 +316,7 @@ class CliScaleWorkersTest < CliTestCase
     def stub_web_boot_state
       meminfo = "MemTotal: #{16 * GIB_KB} kB\nMemAvailable: #{12 * GIB_KB} kB"
       processes = "#{MARKER} app-web-123\nPID COMMAND\n1 puma\n2 cluster worker 0"
-      segments = [ "c1", "123", "app-web-123", processes, "0.1 0.1 0.1 1/1 1", "8", meminfo, "", "", "1.0 1.0" ]
+      segments = [ "c1", "123", "app-web-123", "", processes, "0.1 0.1 0.1 1/1 1", "8", meminfo, "", "", "1.0 1.0" ]
 
       SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
         .with { |*args| args.join(" ").include?(SEPARATOR) && args.join(" ").include?("'name=^app-web-123$'") }

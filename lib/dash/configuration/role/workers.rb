@@ -3,17 +3,17 @@
 # from its CPUs and memory, sets it with `--env` on `docker run`, and changes it at runtime
 # with the app server's own signals (`dash scale workers`).
 #
-# Like replicas, the count in between the bounds is never stored: a deploy reads back what
-# the running containers have (Dash::Cli::App::WorkerPlan).
+# A count `dash scale workers` sets is recorded on the host, and the next deploy boots with
+# it (Dash::Cli::App::WorkerPlan); without one, each deploy sizes the host afresh.
 class Dash::Configuration::Role::Workers
   UNITS = { "" => 1, "K" => 1024, "M" => 1024**2, "G" => 1024**3, "T" => 1024**4 }
   SIZE = /\A(\d+(?:\.\d+)?)\s*([KMGT]?)B?\z/i
   ENV_NAME = /\A[A-Za-z_][A-Za-z0-9_]*\z/
   MASTERS = %w[ pid1 child ]
 
-  # A `cmd` starting with one of these runs the app server as a child of PID 1, which is
-  # where its signals have to go.
-  SUPERVISORS = %w[ thrust thruster tini dumb-init foreman overmind ]
+  # A `cmd` starting with one of these runs the app server as the child of PID 1, which is
+  # where its signals have to go. Only `cmd` in deploy.yml is read, never the image's CMD.
+  SUPERVISORS = %w[ thrust thruster tini dumb-init ]
 
   DEFAULT_SIGNALS = { "up" => "TTIN", "down" => "TTOU" }
 
@@ -25,7 +25,7 @@ class Dash::Configuration::Role::Workers
 
     @env = string("env", "WEB_CONCURRENCY")
     @per_cpu = per_cpu_value
-    @memory = size("memory")
+    @memory = size("memory")&.then { |bytes| bytes.positive? ? bytes : error("memory", "must be more than 0") }
     @base_memory = size("base_memory") || 0
     @headroom = headroom_value
     @overlap = boolean("overlap", true)

@@ -57,7 +57,10 @@ class Views::Docs::Pages::WorkerProcesses < DocsUI::Page
         `memory` is what one worker costs after warm-up (its private memory, not
         what `ps` shows shared with the master); `base_memory` is the master and
         its preloaded heap, counted once per container. Without `memory` only the
-        CPUs count. The deploy names each host's count and where it came from:
+        CPUs count. `fit` assumes the role has the host's memory to itself, so
+        roles that share a host need a `headroom` that leaves room for each other.
+        Every deploy sizes each host afresh, unless `dash scale workers` recorded a
+        count there (below). The deploy names each host's count and where it came from:
 
         ```
         Booting web on 10.0.0.11 with 3 workers in WEB_CONCURRENCY (computed; 4 CPUs, 7.6 GiB, fit 3)
@@ -92,6 +95,8 @@ class Views::Docs::Pages::WorkerProcesses < DocsUI::Page
         but 1.4 GiB is free: 2.0 GiB available less 15% headroom (614 MiB of 4.0 GiB)
         ```
 
+        A role that boots after the primary, on a host the primary shares, reads
+        `MemAvailable` again once the primary's new container is up.
         `boot/memory_check: warn` (top level, or on the role's own `boot`)
         prints the same line and boots anyway. `dash doctor` runs the same check
         per host, under **Workers**, so you can see it before a deploy.
@@ -107,16 +112,24 @@ class Views::Docs::Pages::WorkerProcesses < DocsUI::Page
         `signals/up` (TTIN) or `signals/down` (TTOU), once per worker of
         difference, then waits on the host until `docker top` shows the count.
         No second container starts, so the host never holds old and new at once.
-        The next deploy reads the live count back and keeps it, clamped to `min`,
-        `max` and the fit, the way a deploy keeps the replicas `dash scale set`
-        chose.
+        Before any signal, it checks that the workers it adds fit what each host
+        has free, the same way and with the same `boot/memory_check` as a deploy.
+
+        Each host that reaches the count records it, and every later deploy
+        boots with it, clamped to `min`, `max` and the fit.
+        `dash scale workers web auto` forgets the recorded count, so deploys size
+        each host from its CPUs and memory again; the running containers keep
+        what they run until then. A role whose `env` sets the variable by hand is
+        refused: that value would win at the next re-boot.
 
         Puma, Unicorn and Pitchfork all answer TTIN and TTOU. When PID 1 is a
         supervisor such as Thruster or tini, which does not pass them on, set
-        `master: child` (the default when `cmd` starts with one): dash then
-        signals the oldest child of PID 1, found through `/proc` inside the
-        container. `process_pattern` is the text dash counts workers by
-        (Puma's `cluster worker` by default).
+        `master: child`: dash then signals the oldest child of PID 1, found
+        through `/proc` inside the container. It is the default when `cmd` in
+        deploy.yml starts with one; dash does not read the image's own CMD, so
+        an image that starts its server under Thruster needs it set by hand.
+        `process_pattern` is the text dash counts workers by (Puma's
+        `cluster worker` by default).
 
         A host whose container cannot be counted, does not take the signal, or
         does not reach the count within `--timeout` seconds is re-booted

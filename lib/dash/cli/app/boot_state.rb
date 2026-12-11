@@ -24,14 +24,10 @@ class Dash::Cli::App::BootState
     @running = running_by_replica(running.presence, names&.lines&.map(&:strip)&.reject(&:empty?))
   end
 
-  # The worker count of each running container of the role, by name, and what the host
-  # said about its CPUs and memory - both nil for a role without `workers:`.
-  attr_reader :worker_counts, :host_stats
-
-  # The live worker counts of the containers running now, for Dash::Cli::App::WorkerPlan.
-  def live_workers
-    worker_counts.to_h.values
-  end
+  # What a role with `workers:` read in the same round trip (Dash::Cli::App::WorkerPlan::
+  # Snapshot): the count `dash scale workers` recorded, each running container's live
+  # workers, and the host's CPUs and memory. nil for a role without `workers:`.
+  attr_reader :workers_snapshot
 
   # How many replicas this boot starts: the slots running now, never fewer than min (so a
   # crash cannot shrink the role below its floor) nor more than max.
@@ -63,9 +59,7 @@ class Dash::Cli::App::BootState
 
   private
     def read_workers(segments)
-      processes, *stats = segments
-      @worker_counts = Dash::Commands::App.worker_counts(processes, pattern: role.workers.process_pattern)
-      @host_stats = Dash::HostStats.parse(stats.join("\n#{Dash::Commands::App::BOOT_STATE_SEPARATOR}\n"))
+      @workers_snapshot = Dash::Cli::App::WorkerPlan.parse_snapshot(role, segments)
     end
 
     # Every slot's version comes out of its container's name. Slot 1's own `--latest` read

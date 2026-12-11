@@ -3,42 +3,52 @@
 # or one capture of Commands::App#worker_processes plus Commands::Server#stats).
 #
 # In order: a count the role's env sets by hand wins; then a count asked for (`dash scale
-# workers` re-booting a host); then what the running containers have, so a runtime change
-# survives a deploy the way replicas do; then the count computed from the host's CPUs and
-# memory. Every count but the hand-set one stays within min and max, and a read-back one
-# within what the host fits.
+# workers` re-booting a host); then the count `dash scale workers` recorded on the host, so
+# a runtime change survives a deploy; then the count computed from the host's CPUs and
+# memory. Every count but the hand-set one stays within min and max, and a recorded one
+# within what the host fits. The live count is never a source: a role adopting `workers:`
+# and a worker caught mid-restart both run a count nobody chose.
 class Dash::Cli::App::WorkerPlan
   GIB = 1024**3
   MIB = 1024**2
 
-  attr_reader :role, :host, :replicas, :new_replicas, :live, :stats
+  attr_reader :role, :host, :replicas, :new_replicas, :recorded, :stats
 
   # One plan from one round trip (Commands::App#worker_snapshot), for the paths that boot
   # containers next to running ones without a boot state of their own: a replica joining a
   # host, a rollout target. `replicas` is how many containers the host runs once they are
   # up, `new_replicas` how many of them this boot starts.
   def self.capture(sshkit, role, host, replicas:, new_replicas:)
-    counts, stats = snapshot(sshkit, role, host)
-    new(role, host, replicas: replicas, new_replicas: new_replicas, live: counts.values, stats: stats)
+    snapshot = snapshot(sshkit, role, host)
+    new(role, host, replicas: replicas, new_replicas: new_replicas, recorded: snapshot.recorded, stats: snapshot.stats)
   end
 
-  # [ { container name => live workers }, host stats ] from one Commands::App#worker_snapshot.
+  Snapshot = Data.define(:recorded, :counts, :stats)
+
+  # The recorded count, { container name => live workers } and the host stats, from one
+  # Commands::App#worker_snapshot.
   def self.snapshot(sshkit, role, host)
     output = sshkit.capture_with_info(*DASH.app(role: role, host: host).worker_snapshot, raise_on_non_zero_exit: false)
-    processes, *stats = Dash::Commands::App.split_states(output)
-
-    [ Dash::Commands::App.worker_counts(processes, pattern: role.workers.process_pattern),
-      Dash::HostStats.parse(stats.join("\n#{Dash::Commands::App::BOOT_STATE_SEPARATOR}\n")) ]
+    parse_snapshot(role, Dash::Commands::App.split_states(output))
   end
 
-  # `live` is the worker count of each running container of the role on the host; a
-  # container where the pattern matched nothing is unknown, not zero, and is left out.
-  def initialize(role, host, replicas:, live:, stats:, requested: nil, new_replicas: replicas)
+  # The same out of the segments of a capture that ends in a #worker_snapshot.
+  def self.parse_snapshot(role, segments)
+    record, processes, *stats = segments
+
+    Snapshot.new \
+      recorded: Integer(record.to_s.strip, 10, exception: false)&.then { |count| count if count.positive? },
+      counts: Dash::Commands::App.worker_counts(processes.to_s, pattern: role.workers.process_pattern),
+      stats: Dash::HostStats.parse(stats.join("\n#{Dash::Commands::App::BOOT_STATE_SEPARATOR}\n"))
+  end
+
+  # `recorded` is the count `dash scale workers` left on the host, nil when it left none.
+  def initialize(role, host, replicas:, stats:, recorded: nil, requested: nil, new_replicas: replicas)
     @role = role
     @host = host.to_s
     @replicas = replicas
     @new_replicas = new_replicas
-    @live = Array(live).select(&:positive?)
+    @recorded = recorded
     @stats = stats || {}
     @requested = requested
   end
@@ -55,8 +65,8 @@ class Dash::Cli::App::WorkerPlan
         Integer(hand_set, 10, exception: false) if hand_set != :secret
       elsif @requested
         @requested
-      elsif running
-        workers.clamp([ running, fit ].compact.min)
+      elsif recorded
+        workers.clamp([ recorded, fit ].compact.min)
       else
         computed
       end
@@ -71,12 +81,6 @@ class Dash::Cli::App::WorkerPlan
     return @hand_set if defined?(@hand_set)
 
     @hand_set = role.hand_set_workers(host)
-  end
-
-  # The highest live count: replicas that disagree are mid-change, and a deploy never
-  # shrinks one of them below what it was asked to run.
-  def running
-    live.max
   end
 
   def computed
@@ -106,8 +110,8 @@ class Dash::Cli::App::WorkerPlan
         "set in env#{" by a secret" if hand_set == :secret}"
       elsif @requested
         "requested"
-      elsif running
-        "running #{running}"
+      elsif recorded
+        "set by dash scale workers"
       else
         "computed"
       end
@@ -124,14 +128,22 @@ class Dash::Cli::App::WorkerPlan
     return unless checkable? && mem_total && mem_available
 
     need = workers.need(count, replicas: new_replicas, overlap: false)
-    headroom = mem_total * workers.headroom
-    room = mem_available - headroom
     return if need <= room
 
     "#{role} on #{host} needs #{human(need)} for #{new_replicas} #{"container".pluralize(new_replicas)} of #{count} " \
-      "#{"worker".pluralize(count)} (#{human(workers.base_memory)} base + #{count} × #{human(workers.memory)}), " \
-      "but #{human([ room, 0 ].max)} is free: #{human(mem_available)} available less #{(workers.headroom * 100).round}% headroom " \
-      "(#{human(headroom)} of #{human(mem_total)})"
+      "#{"worker".pluralize(count)} (#{human(workers.base_memory)} base + #{count} × #{human(workers.memory)}), but #{free}"
+  end
+
+  # Why `added` more workers in the running containers (`dash scale workers` by signal: no
+  # new container, no base, no overlap) do not fit what the host has free, or nil.
+  def growth_shortfall(added)
+    return unless workers.memory? && added.positive? && mem_total && mem_available
+
+    need = added * workers.memory
+    return if need <= room
+
+    "#{role} on #{host} needs #{human(need)} for #{added} more #{"worker".pluralize(added)} " \
+      "(#{added} × #{human(workers.memory)}), but #{free}"
   end
 
   # The memory preflight before a `docker run`: raises Dash::Cli::BootError on a shortfall,
@@ -140,14 +152,17 @@ class Dash::Cli::App::WorkerPlan
   def check_memory!
     if memory_unreadable?
       [ "Could not read the memory of #{host}, so #{role}'s workers were not checked against it" ]
-    elsif (shortfall = memory_shortfall)
-      if memory_check == "warn"
-        [ "#{shortfall} - booting anyway (boot/memory_check: warn)" ]
-      else
-        raise Dash::Cli::BootError, "#{shortfall}. Lower #{role}'s workers, free memory on #{host}, or set boot/memory_check: warn"
-      end
     else
-      []
+      preflight memory_shortfall, fix: "Lower #{role}'s workers", anyway: "booting anyway"
+    end
+  end
+
+  # The same before `dash scale workers` signals `added` more workers.
+  def check_growth!(added)
+    if workers.memory? && added.positive? && !(mem_total && mem_available)
+      [ "Could not read the memory of #{host}, so #{added} more #{"worker".pluralize(added)} of #{role} were not checked against it" ]
+    else
+      preflight growth_shortfall(added), fix: "Lower the count", anyway: "signalling anyway"
     end
   end
 
@@ -168,6 +183,24 @@ class Dash::Cli::App::WorkerPlan
   end
 
   private
+    def preflight(shortfall, fix:, anyway:)
+      return [] unless shortfall
+      return [ "#{shortfall} - #{anyway} (boot/memory_check: warn)" ] if memory_check == "warn"
+
+      raise Dash::Cli::BootError, "#{shortfall}. #{fix}, free memory on #{host}, or set boot/memory_check: warn"
+    end
+
+    # What is available less the headroom: the memory a boot or a signal may take.
+    def room
+      mem_available - mem_total * workers.headroom
+    end
+
+    def free
+      headroom = mem_total * workers.headroom
+      "#{human([ room, 0 ].max)} is free: #{human(mem_available)} available less #{(workers.headroom * 100).round}% headroom " \
+        "(#{human(headroom)} of #{human(mem_total)})"
+    end
+
     def checkable?
       workers.memory? && !count.nil?
     end

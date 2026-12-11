@@ -29,6 +29,17 @@ class ConfigurationBootTest < ActiveSupport::TestCase
     assert_not config.parallel_roles?
   end
 
+  test "an empty role boot still counts as pacing, as it did before memory_check" do
+    deploy = {
+      service: "app", image: "dhh/app", registry: { "username" => "dhh", "password" => "secret" }, builder: { "arch" => "amd64" },
+      servers: { "web" => [ "1.1.1.1" ], "workers" => { "hosts" => [ "1.1.1.3" ], "healthcheck" => false, "boot" => {} } },
+      boot: { "parallel_roles" => false }
+    }
+
+    assert Dash::Configuration.new(deploy.except(:boot)).parallel_roles?
+    assert_raises(Dash::ConfigurationError) { Dash::Configuration.new(deploy) }
+  end
+
   test "memory_check refuses anything but fail or warn" do
     error = assert_raises(Dash::ConfigurationError) { config_with_boot("memory_check" => "ignore") }
     assert_equal "boot/memory_check must be fail or warn, got ignore", error.message

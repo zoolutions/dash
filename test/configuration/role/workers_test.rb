@@ -83,6 +83,10 @@ class ConfigurationRoleWorkersTest < ActiveSupport::TestCase
 
     @deploy[:servers]["web"]["cmd"] = "bundle exec puma"
     assert_equal "pid1", workers_with({}).master
+
+    # foreman and overmind put a shell or tmux between PID 1 and the app server.
+    @deploy[:servers]["web"]["cmd"] = "foreman start"
+    assert_equal "pid1", workers_with({}).master
   end
 
   test "the CPU count is the online CPUs times per_cpu, rounded down" do
@@ -162,6 +166,8 @@ class ConfigurationRoleWorkersTest < ActiveSupport::TestCase
   test "invalid values are configuration errors naming the key" do
     {
       { "memory" => "lots" } => "servers/web/workers/memory: lots is not a size",
+      { "memory" => "0M" } => "servers/web/workers/memory: must be more than 0",
+      { "memory" => 0 } => "servers/web/workers/memory: must be more than 0",
       { "base_memory" => "-1M" } => "servers/web/workers/base_memory: -1M is not a size",
       { "headroom" => "100%" } => "servers/web/workers/headroom: must be from 0% to under 100%",
       { "per_cpu" => 0 } => "servers/web/workers/per_cpu: must be more than 0",

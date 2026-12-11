@@ -3,7 +3,8 @@
 # and the fallback for a host whose app server did not answer its signals. It is an
 # ordinary boot (Dash::Cli::App::Boot) - the running container is renamed out of the way,
 # the new one starts and becomes healthy, the old one stops - so it brings back the old
-# and new overlap, which the memory preflight checks first.
+# and new overlap, which the memory preflight checks first. A host that comes back records
+# the count, so the next deploy boots with it.
 class Dash::Cli::Scale::WorkersReboot
   attr_reader :role, :count, :cli
 
@@ -29,6 +30,7 @@ class Dash::Cli::Scale::WorkersReboot
       cli.using_version(version) do
         cli.on_hosts([ host ]) do |sshkit_host|
           Dash::Cli::App::Boot.new(sshkit_host, role, self, version, nil, cli, workers: count).run
+          execute *DASH.app(role: role, host: sshkit_host).write_workers_record(count)
         end
       end
     end

@@ -1,0 +1,7 @@
+#!/usr/bin/env sh
+
+# Runs before `dash scale workers` changes the worker processes of a role's containers.
+# $DASH_HOSTS are the hosts that run the role; $DASH_WORKERS is the count each container
+# will run.
+
+echo "Changing $DASH_ROLE to $DASH_WORKERS workers per container on $DASH_HOSTS..."

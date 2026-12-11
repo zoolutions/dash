@@ -15,7 +15,7 @@ class DiagnosticsDoctorWorkerChecksTest < DiagnosticsTestCase
 
     assert_equal [
       [ "jobs 1.1.1.2", :ok, "a deploy boots 4 workers in JOB_CONCURRENCY (computed; 4 CPUs)" ],
-      [ "web 1.1.1.1", :ok, "a deploy boots 3 workers in WEB_CONCURRENCY (running 3; 8 CPUs, 16.0 GiB, fit 6)" ]
+      [ "web 1.1.1.1", :ok, "a deploy boots 3 workers in WEB_CONCURRENCY (set by dash scale workers; 8 CPUs, 16.0 GiB, fit 6)" ]
     ], results.sort
   end
 
@@ -59,10 +59,10 @@ class DiagnosticsDoctorWorkerChecksTest < DiagnosticsTestCase
       Dash::Diagnostics::Doctor::WorkerChecks.new.run.map { |result| [ result.target, result.status, result.detail ] }
     end
 
-    def stub_snapshot(host, workers:, cpus:, total_gib:, available_gib: total_gib)
+    def stub_snapshot(host, workers:, cpus:, total_gib:, available_gib: total_gib, recorded: workers.nonzero?)
       processes = workers.zero? ? "" : "#{MARKER} app-web-123\nPID COMMAND\n1 puma\n#{(1..workers).map { |n| "#{n + 1} cluster worker #{n}" }.join("\n")}"
       meminfo = total_gib ? "MemTotal: #{total_gib * GIB_KB} kB\nMemAvailable: #{available_gib * GIB_KB} kB" : ""
 
-      stub_capture host, "docker top \"$name\"", [ processes, "0.1 0.1 0.1 1/1 1", cpus.to_s, meminfo, "", "", "1.0" ].join("\n#{SEPARATOR}\n")
+      stub_capture host, "docker top \"$name\"", [ recorded.to_s, processes, "0.1 0.1 0.1 1/1 1", cpus.to_s, meminfo, "", "", "1.0" ].join("\n#{SEPARATOR}\n")
     end
 end

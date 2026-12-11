@@ -1,0 +1,26 @@
+service: app
+image: dhh/app
+servers:
+  web:
+    hosts:
+      - "1.1.1.1"
+    workers:
+      memory: 900M
+      base_memory: 700M
+      max: 8
+  jobs:
+    hosts:
+      - "1.1.1.1"
+    cmd: bin/jobs
+    healthcheck: false
+    workers:
+      env: JOB_CONCURRENCY
+      process_pattern: "job worker"
+      memory: 500M
+      max: 4
+registry:
+  username: user
+  password: pw
+builder:
+  arch: amd64
+readiness_delay: 0

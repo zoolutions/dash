@@ -32,7 +32,10 @@ class Dash::Cli::App::Boot
       plan_workers if role.workers
       old_versions = old_versions_renamed_if_clashing
 
-      wait_at_barrier if queuer?
+      if queuer?
+        wait_at_barrier
+        recheck_memory if workers
+      end
 
       begin
         start_new_versions
@@ -56,8 +59,8 @@ class Dash::Cli::App::Boot
     # `boot/memory_check: warn`. A failing primary closes the barrier like a failed boot,
     # or the other roles would wait on it for ever.
     def plan_workers
-      @workers = Dash::Cli::App::WorkerPlan.new(role, host, replicas: state.count, live: state.live_workers,
-        stats: state.host_stats, requested: @requested_workers)
+      @workers = Dash::Cli::App::WorkerPlan.new(role, host, replicas: state.count, recorded: state.workers_snapshot.recorded,
+        stats: state.workers_snapshot.stats, requested: @requested_workers)
 
       info "Booting #{role} on #{host} with #{workers}"
       warn "#{role.workers.env} is set in the env of #{role} on #{host}, which wins over the count dash computes" if workers.hand_set
@@ -66,6 +69,17 @@ class Dash::Cli::App::Boot
     rescue
       close_barrier if gatekeeper?
       raise
+    end
+
+    # A role that waited for the primary checks memory again: on a host the primary shares,
+    # the primary's new container now holds memory the first reading counted as free.
+    def recheck_memory
+      return unless role.workers.memory?
+
+      stats = Dash::Cli::App::WorkerPlan.snapshot(sshkit, role, host).stats
+      @workers = Dash::Cli::App::WorkerPlan.new(role, host, replicas: state.count, recorded: state.workers_snapshot.recorded,
+        stats: stats, requested: @requested_workers)
+      workers.check_memory!.each { |warning| warn warning }
     end
 
     # Every answer comes back from one round trip, which means the running versions are

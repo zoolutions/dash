@@ -26,7 +26,20 @@ class CommandsAppWorkersTest < ActiveSupport::TestCase
     command = new_command.worker_processes.join(" ")
 
     assert_equal "docker ps --filter label=service=app --filter label=destination= --filter label=role=web --filter status=running --filter status=restarting " \
-      "--format \"{{.Names}}\" | while read name; do echo \"#{Dash::Commands::App::WORKER_CONTAINER_MARKER} $name\"; docker top \"$name\" -o pid,args; done", command
+      "--format \"{{.Names}}\" | while read name; do echo \"#{Dash::Commands::App::WORKER_CONTAINER_MARKER} $name\"; docker top \"$name\" -o pid,args || true; done", command
+  end
+
+  test "workers_record keeps the count dash scale workers set, per service, destination and role" do
+    assert_equal ".dash/apps/app/workers/web", new_command.workers_record_path
+    assert_equal "mkdir -p .dash/apps/app/workers && echo 3 > .dash/apps/app/workers/web", new_command.write_workers_record(3).join(" ")
+    assert_equal "rm -f .dash/apps/app/workers/web", new_command.remove_workers_record.join(" ")
+    assert_equal "cat .dash/apps/app/workers/web 2> /dev/null", new_command.read_workers_record.join(" ")
+  end
+
+  test "worker_snapshot reads the record, the processes and the host stats in one round trip" do
+    command = new_command.worker_snapshot.join(" ")
+
+    assert command.start_with?("cat .dash/apps/app/workers/web 2> /dev/null ; echo #{Dash::Commands::App::BOOT_STATE_SEPARATOR} ; docker ps "), command
   end
 
   test "worker_counts counts the processes matching the pattern per container" do

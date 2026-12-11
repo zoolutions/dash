@@ -38,8 +38,8 @@ class Dash::Diagnostics::Doctor::WorkerChecks
     end
 
     def host_result(role, sshkit, host)
-      counts, stats = Dash::Cli::App::WorkerPlan.snapshot(sshkit, role, host)
-      plan = Dash::Cli::App::WorkerPlan.new(role, host, replicas: [ counts.size, role.replicas.min ].max, live: counts.values, stats: stats)
+      snapshot = Dash::Cli::App::WorkerPlan.snapshot(sshkit, role, host)
+      plan = Dash::Cli::App::WorkerPlan.new(role, host, replicas: [ snapshot.counts.size, role.replicas.min ].max, recorded: snapshot.recorded, stats: snapshot.stats)
       target = "#{role} #{host}"
 
       if plan.memory_unreadable?

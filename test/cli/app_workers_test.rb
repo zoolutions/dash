@@ -23,23 +23,33 @@ class CliAppWorkersTest < CliTestCase
     end
   end
 
-  test "boot keeps the count the running container has" do
-    stub_web_boot_state running: true, workers: 3, cpus: 8, total_gib: 16
+  test "boot keeps the count dash scale workers recorded on the host" do
+    stub_web_boot_state running: true, workers: 2, recorded: 3, cpus: 8, total_gib: 16
 
     run_command("boot").tap do |output|
-      assert_match "(running 3; 8 CPUs, 16.0 GiB, fit 6)", output
+      assert_match "(set by dash scale workers; 8 CPUs, 16.0 GiB, fit 6)", output
       assert_match '--env WEB_CONCURRENCY="3"', output
     end
   end
 
-  test "boot clamps a read-back count to what the host fits" do
-    stub_web_boot_state running: true, workers: 8, cpus: 8, total_gib: 16
+  test "boot sizes the host afresh when nothing was recorded, whatever runs now" do
+    # A role adopting workers: whose container ran 2 from a WEB_CONCURRENCY now gone from env.
+    stub_web_boot_state running: true, workers: 2, cpus: 8, total_gib: 16
+
+    run_command("boot").tap do |output|
+      assert_match "with 6 workers in WEB_CONCURRENCY (computed;", output
+      assert_match '--env WEB_CONCURRENCY="6"', output
+    end
+  end
+
+  test "boot clamps a recorded count to what the host fits" do
+    stub_web_boot_state running: true, workers: 8, recorded: 8, cpus: 8, total_gib: 16
 
     assert_match '--env WEB_CONCURRENCY="6"', run_command("boot")
   end
 
   test "boot records the worker count on the host's timing entry" do
-    stub_web_boot_state running: true, workers: 3, cpus: 8, total_gib: 16
+    stub_web_boot_state running: true, workers: 3, recorded: 3, cpus: 8, total_gib: 16
 
     run_command("boot")
 
@@ -48,7 +58,7 @@ class CliAppWorkersTest < CliTestCase
 
   test "boot refuses a host that cannot hold the new container, before docker run, and names the numbers" do
     Thread.report_on_exception = false
-    stub_web_boot_state running: true, workers: 1, cpus: 2, total_gib: 4, available_gib: 1
+    stub_web_boot_state running: true, workers: 1, recorded: 1, cpus: 2, total_gib: 4, available_gib: 1
 
     error = assert_raises(SSHKit::Runner::ExecuteError) { run_command("boot", raise_errors: true) }
 
@@ -61,7 +71,7 @@ class CliAppWorkersTest < CliTestCase
 
   test "a refused host starts nothing" do
     Thread.report_on_exception = false
-    stub_web_boot_state running: true, workers: 1, cpus: 2, total_gib: 4, available_gib: 1
+    stub_web_boot_state running: true, workers: 1, recorded: 1, cpus: 2, total_gib: 4, available_gib: 1
 
     output = run_command("boot", allow_execute_error: true)
 
@@ -71,8 +81,41 @@ class CliAppWorkersTest < CliTestCase
     Thread.report_on_exception = true
   end
 
+  test "a primary refused by its preflight closes the barrier, so the other roles do not boot" do
+    Thread.report_on_exception = false
+    stub_web_boot_state running: true, workers: 1, recorded: 1, cpus: 2, total_gib: 4, available_gib: 1
+
+    output = run_command("boot", host: nil, allow_execute_error: true)
+
+    assert_match "First web container is unhealthy, not booting jobs on 1.1.1.2", output
+    assert_match "First web container is unhealthy, not booting plain on 1.1.1.3", output
+    assert_no_match(/docker run/, output)
+  ensure
+    Thread.report_on_exception = true
+  end
+
+  test "a role booting after the primary on the same host checks memory again once the primary is up" do
+    Thread.report_on_exception = false
+    meminfo = ->(available_gib) { "MemTotal: #{8 * GIB_KB} kB\nMemAvailable: #{available_gib * GIB_KB} kB" }
+    state = ->(available_gib) { [ "", "", "", "", "", "0.1 0.1 0.1 1/1 1", "2", meminfo.(available_gib), "", "", "1.0 1.0" ].join("\n#{SEPARATOR}\n") }
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
+      .with { |*args| args.join(" ").include?(SEPARATOR) && args.join(" ").include?("role=web") }.returns(state.(6))
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
+      .with { |*args| args.join(" ").include?(SEPARATOR) && args.join(" ").include?("role=jobs") }.returns(state.(6))
+    # Read again after the barrier: web's new container has taken the memory.
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
+      .with { |*args| args.join(" ").start_with?("cat .dash/apps/app/workers/jobs") }.returns([ "", "", "0.1 0.1 0.1 1/1 1", "2", meminfo.(1), "", "", "1.0 1.0" ].join("\n#{SEPARATOR}\n"))
+
+    error = assert_raises(SSHKit::Runner::ExecuteError) { run_command("boot", config: :with_workers_shared_host, raise_errors: true) }
+
+    assert_match "jobs on 1.1.1.1 needs 1000 MiB for 1 container of 2 workers", error.message
+    assert_match "is free: 1.0 GiB available", error.message
+  ensure
+    Thread.report_on_exception = true
+  end
+
   test "boot/memory_check: warn boots anyway and says why" do
-    stub_web_boot_state running: true, workers: 1, cpus: 2, total_gib: 4, available_gib: 1
+    stub_web_boot_state running: true, workers: 1, recorded: 1, cpus: 2, total_gib: 4, available_gib: 1
 
     run_command("boot", config: :with_workers_warn).tap do |output|
       assert_match "web on 1.1.1.1 needs 1.6 GiB", output
@@ -82,7 +125,7 @@ class CliAppWorkersTest < CliTestCase
   end
 
   test "an unreadable memory reading warns and boots" do
-    stub_web_boot_state running: true, workers: 2, cpus: nil, total_gib: nil
+    stub_web_boot_state running: true, workers: 2, recorded: 2, cpus: nil, total_gib: nil
 
     run_command("boot").tap do |output|
       assert_match "Could not read the memory of 1.1.1.1, so web's workers were not checked against it", output
@@ -111,16 +154,16 @@ class CliAppWorkersTest < CliTestCase
     assert_match "/proc/meminfo", state
   end
 
-  test "a rollout target runs the live worker count" do
+  test "a rollout target runs the recorded worker count" do
     SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
       .with { |*args| args.join(" ").include?("-latest$'") && args.last == { raise_on_non_zero_exit: false } }
       .returns("")
     SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
       .with { |*args| args.join(" ").include?("docker top \"$name\"") }
-      .returns("#{MARKER} app-web-123\nPID COMMAND\n1 puma\n2 puma: cluster worker 0\n3 puma: cluster worker 1\n#{SEPARATOR}\n\n#{SEPARATOR}\n8\n#{SEPARATOR}\nMemTotal: #{16 * GIB_KB} kB\nMemAvailable: #{12 * GIB_KB} kB\n#{SEPARATOR}\n\n#{SEPARATOR}\n\n#{SEPARATOR}\n1.0")
+      .returns("2\n#{SEPARATOR}\n#{MARKER} app-web-123\nPID COMMAND\n1 puma\n2 puma: cluster worker 0\n3 puma: cluster worker 1\n#{SEPARATOR}\n\n#{SEPARATOR}\n8\n#{SEPARATOR}\nMemTotal: #{16 * GIB_KB} kB\nMemAvailable: #{12 * GIB_KB} kB\n#{SEPARATOR}\n\n#{SEPARATOR}\n\n#{SEPARATOR}\n1.0")
 
     stdouted { Dash::Cli::App.start([ "rollout", "deploy", "-c", "test/fixtures/deploy_with_workers.yml", "--hosts", "1.1.1.1" ]) }.tap do |output|
-      assert_match "Booting the web rollout target on 1.1.1.1 with 2 workers in WEB_CONCURRENCY (running 2;", output
+      assert_match "Booting the web rollout target on 1.1.1.1 with 2 workers in WEB_CONCURRENCY (set by dash scale workers;", output
       assert_match '--env WEB_CONCURRENCY="2"', output
     end
   end
@@ -152,14 +195,14 @@ class CliAppWorkersTest < CliTestCase
     end
 
     # web's boot state: slot 1's clash and running version, the running containers, then
-    # each one's processes and the host's stats - Commands::App#boot_states for a role with
+    # the recorded count, each container's processes and the host's stats - Commands::App#boot_states for a role with
     # workers and no replicas.
-    def stub_web_boot_state(running:, cpus:, total_gib:, workers: 0, available_gib: total_gib)
+    def stub_web_boot_state(running:, cpus:, total_gib:, workers: 0, recorded: nil, available_gib: total_gib)
       names = running ? "app-web-123" : ""
       processes = running ? "#{MARKER} app-web-123\nPID COMMAND\n1 puma 7.2.4 (tcp://0.0.0.0:3000) [app]\n#{(1..workers).map { |n| "#{n + 1} puma: cluster worker #{n}: 1 [app]" }.join("\n")}" : ""
       meminfo = total_gib ? "MemTotal: #{total_gib * GIB_KB} kB\nMemAvailable: #{available_gib * GIB_KB} kB" : ""
       stats = [ "0.10 0.10 0.10 1/100 1000", cpus.to_s, meminfo, "", "", "100.0 200.0" ]
-      segments = [ "", running ? "123" : "", names, processes, *stats ]
+      segments = [ "", running ? "123" : "", names, recorded.to_s, processes, *stats ]
 
       SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
         .with { |*args| args.join(" ").include?(SEPARATOR) }
