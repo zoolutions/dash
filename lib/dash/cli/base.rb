@@ -290,12 +290,26 @@ module Dash::Cli
           yield
         else
           acquire_server_lock
+          releasing("server lock", -> { release_server_lock }) { yield }
+        end
+      end
 
-          begin
-            yield
-          ensure
-            release_server_lock
-          end
+      # Releases on every way out of the block, Interrupt and SignalException included: a CI
+      # runner cancels or times out a job with INT, then TERM, and a lock left behind fails
+      # every later deploy at mkdir. A release that fails after the block failed is printed,
+      # never raised over the error the operator needs; after a clean block it still raises.
+      # A second signal during the release ends it there - nothing is deferred.
+      def releasing(name, release)
+        failed = true
+        result = yield
+        failed = false
+        result
+      ensure
+        begin
+          release.call
+        rescue StandardError => e
+          raise unless failed
+          say "Error releasing the #{name}: #{e.message}", :red
         end
       end
 
@@ -385,10 +399,12 @@ module Dash::Cli
         say "Error releasing the server lock on #{Array(held).join(", ")}: #{e.message}", :red
       end
 
+      # Whether or not the release got through, this process no longer holds the lock: one
+      # that carries on (an invoked subcommand) must not skip taking it again.
       def release_server_lock
         say "Releasing the server lock...", :magenta
         release_server_lock_on(server_lock_hosts)
-
+      ensure
         DASH.holding_server_lock = false
       end
 
@@ -417,25 +433,13 @@ module Dash::Cli
         DASH.proxy_hosts.presence || DASH.hosts
       end
 
+      # An interrupt inside acquire_lock is not released: whether the mkdir landed is unknown,
+      # and a lock this process cannot prove is its own is never removed.
       def with_lock
-        if DASH.holding_lock?
-          yield
-        else
-          acquire_lock
+        return yield if DASH.holding_lock?
 
-          begin
-            yield
-          rescue
-            begin
-              release_lock
-            rescue => e
-              say "Error releasing the deploy lock: #{e.message}", :red
-            end
-            raise
-          end
-
-          release_lock
-        end
+        acquire_lock
+        releasing("deploy lock", -> { release_lock }) { yield }
       end
 
       def confirming(question)
@@ -475,21 +479,40 @@ module Dash::Cli
 
         say "Acquiring the deploy lock (waiting up to #{timeout}s)...", :magenta
 
+        retried_after_release = false
+
         loop do
           execute_lock_acquire(AUTOMATIC_DEPLOY_LOCK_MESSAGE)
           break
         rescue LockHeldError
           unless details_shown
-            status = capture_lock_status
-
-            say "Deploy lock is held by:", :magenta
-            puts status
-
-            unless status.include?(AUTOMATIC_DEPLOY_LOCK_MESSAGE)
-              raise LockError, "Deploy lock held manually, not waiting. Run 'dash lock help' for more information"
+            # The holder can release between our failed mkdir and this read: the lock is
+            # free, so take one immediate run at it rather than failing the deploy.
+            status = begin
+              capture_lock_status
+            rescue LockMissingError
+              nil
             end
 
-            details_shown = true
+            if status.nil? && !retried_after_release
+              retried_after_release = true
+              next
+            end
+
+            if status
+              say "Deploy lock is held by:", :magenta
+              puts status
+
+              if status.include?(Dash::Commands::Lock::MISSING_DETAILS)
+                raise LockError, "Deploy lock has no details, its acquire was interrupted: nobody will release it, not waiting. Run 'dash lock help' for more information"
+              end
+
+              unless status.include?(AUTOMATIC_DEPLOY_LOCK_MESSAGE)
+                raise LockError, "Deploy lock held manually, not waiting. Run 'dash lock help' for more information"
+              end
+
+              details_shown = true
+            end
           end
 
           remaining = (deadline - Time.now).to_i
@@ -506,7 +529,7 @@ module Dash::Cli
       def release_lock
         say "Releasing the deploy lock...", :magenta
         execute_lock_release
-
+      ensure
         DASH.holding_lock = false
       end
 

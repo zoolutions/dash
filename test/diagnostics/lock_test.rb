@@ -18,6 +18,15 @@ class DiagnosticsLockTest < DiagnosticsTestCase
     assert_equal({ host: "1.1.1.1", held: false }, Dash::Diagnostics::Lock.new.to_h[:lock])
   end
 
+  # The directory is what blocks every deploy's mkdir, so a lock whose acquire was cut off
+  # before it wrote its details is held, not absent.
+  test "a lock without details is held, by nobody known" do
+    stub_capture "1.1.1.1", "lock-app", "Message: #{Dash::Commands::Lock::MISSING_DETAILS}\n"
+
+    assert_equal({ host: "1.1.1.1", held: true, locked_by: nil, locked_at: nil, version: nil, message: Dash::Commands::Lock::MISSING_DETAILS },
+      Dash::Diagnostics::Lock.new.to_h[:lock])
+  end
+
   test "an unreachable primary is an error, not an answer" do
     stub_unreachable "1.1.1.1", "lock-app"
 

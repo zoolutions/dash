@@ -244,6 +244,19 @@ class CliProxyTest < CliTestCase
     assert_not DASH.holding_server_lock?
   end
 
+  test "an interrupted boot releases both locks, and a failed server-lock release does not hide the interrupt" do
+    Dash::Cli::Proxy.any_instance.stubs(:network_hosts).raises(Interrupt)
+    stub_lock_release
+    Dash::Cli::Proxy.any_instance.stubs(:execute_lock_release)
+      .with { |lock: nil, hosts: nil| lock&.scope == :server }
+      .raises(Errno::ECONNRESET)
+    Dash::Cli::Proxy.any_instance.expects(:execute_lock_release).with { |lock: nil, hosts: nil| lock.nil? }.once
+
+    assert_raises(Interrupt) { run_command("boot") }
+    assert_not DASH.holding_server_lock?
+    assert_not DASH.holding_lock?
+  end
+
   test "a release that fails on one host still releases the others" do
     stub_lock_release
     expect_lock_release(host: "1.1.1.1").once.raises(Errno::ECONNRESET)
