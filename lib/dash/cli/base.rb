@@ -387,11 +387,13 @@ module Dash::Cli
 
             say "Waiting #{interval}s for the server lock (#{remaining}s remaining)...", :magenta
             sleep [ interval, remaining ].min
-          rescue StandardError
+          rescue Exception # rolled back, always re-raised
             # Anything else - a dropped SSH connection on a host that idled
-            # through the wait, a full disk - leaves the hosts we did take
-            # locked. holding_server_lock? is still false, so with_server_lock's
-            # ensure never runs and nothing else would ever release them.
+            # through the wait, a full disk, an INT/TERM between hosts - leaves
+            # the hosts we did take locked. holding_server_lock? is still false,
+            # so with_server_lock's ensure never runs and nothing else would ever
+            # release them. Only `held` goes: whether the interrupted mkdir landed
+            # is unknown, and a lock this process cannot prove is its own stays.
             roll_back_server_lock(held)
             raise
           end
