@@ -1,0 +1,5 @@
+#!/usr/bin/env sh
+
+# Runs after every container of the role runs $DASH_WORKERS workers, by signal or re-boot.
+
+echo "$DASH_ROLE now runs $DASH_WORKERS workers per container on $DASH_HOSTS"

@@ -62,9 +62,13 @@ servers:
     # A role using this key needs the role-first iteration of `boot/parallel_roles`.
     # Kamal turns it on for you when you have not set it; an explicit
     # `parallel_roles: false` is a conflict and raises instead.
+    #
+    # `memory_check` overrides the top-level `boot/memory_check` for this role (see
+    # Workers below). A role `boot` that sets nothing else paces nothing.
     boot:
       limit: 25%
       wait: 10
+      memory_check: warn
 
     # Replicas
     #
@@ -94,6 +98,59 @@ servers:
     replicas:
       min: 1
       max: 4
+
+    # Workers
+    #
+    # How many worker processes each container forks: the cluster workers of Puma, Unicorn
+    # or Pitchfork, which the app server reads from one env var. Without this key that var
+    # is whatever `env` says, per-host tags included. With it, dash computes the count per
+    # host and sets it with `--env` on `docker run`:
+    #
+    #   count = clamp(min(floor(cpus * per_cpu), fit), min, max)
+    #
+    # where `fit` is the largest count whose memory fits the host: `replicas` containers of
+    # `base_memory + count * memory` each, twice over while old and new containers overlap
+    # during a deploy, inside `MemTotal` less `headroom`. `overlap: false` drops the doubling,
+    # for a role whose deploys never run old and new side by side. Without `memory` only
+    # the CPUs count.
+    #
+    # `fit` assumes the role has the host's memory to itself: give roles that share a host
+    # a `headroom` that leaves room for each other.
+    #
+    # `dash scale workers <role> <count>` changes the count of the running containers with
+    # the app server's own signals (`signals/up` and `signals/down`, `docker kill --signal`),
+    # without a second container, after checking the added workers fit what the host has
+    # free. It records the count on each host, and every later deploy boots with it,
+    # clamped to `min`, `max` and the fit; `dash scale workers <role> auto` forgets it, so
+    # deploys size each host afresh. `signals: false` re-boots each host's containers at the
+    # running version instead, one host at a time; so does a container that does not answer.
+    # `process_pattern` is how dash counts live workers in `docker top`, and `master` is the
+    # process the signals go to: `pid1`, or `child` (the oldest child of PID 1) when a
+    # supervisor such as Thruster or tini is PID 1 - the default when `cmd` starts with one.
+    # dash reads only `cmd`, not the image's own CMD: set `master: child` when the image
+    # starts the app server under a supervisor.
+    #
+    # Before booting a host, the deploy reads its `MemAvailable`. When the new containers'
+    # need (without the overlap, which `MemAvailable` already holds) does not fit in it less
+    # the headroom, the host fails before `docker run`; `boot/memory_check: warn` lowers
+    # that to a warning. A role that boots after the primary on a host it shares reads it
+    # again once the primary is up. The variable `workers/env` names (`WEB_CONCURRENCY` by
+    # default), when the role's `env` sets it by hand, wins over the computed count, with a
+    # warning, and `dash scale workers` refuses the role.
+    workers:
+      env: WEB_CONCURRENCY
+      per_cpu: 1
+      memory: 900M
+      base_memory: 700M
+      headroom: 15%
+      overlap: true
+      min: 1
+      max: 8
+      signals:
+        up: TTIN
+        down: TTOU
+      process_pattern: cluster worker
+      master: pid1
 
     # Drain
     #

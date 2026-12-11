@@ -195,7 +195,7 @@ class Dash::Configuration
   # `boot` on a role only overrides an unset parallel_roles — an explicit false conflicts
   # and is rejected in ensure_role_boot_can_pace_its_hosts.
   def parallel_roles?
-    !!(boot.parallel_roles || roles.any?(&:boot))
+    !!(boot.parallel_roles || roles.any? { |role| role.boot&.pacing? })
   end
 
   def host_accessories(host)
@@ -693,7 +693,7 @@ class Dash::Configuration
     def ensure_role_boot_can_pace_its_hosts
       # select, not find: this is also where every role-scoped Boot gets built, so a bad
       # one raises here rather than partway through a deploy.
-      paced = roles.select(&:boot)
+      paced = roles.select(&:boot).select { |role| role.boot.pacing? }
       return true if paced.empty? || boot.parallel_roles != false
 
       raise Dash::ConfigurationError, "servers/#{paced.first.name}/boot cannot be combined with boot/parallel_roles: false, " \

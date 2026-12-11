@@ -270,7 +270,8 @@ class Views::Docs::Pages::WorkerRoles < DocsUI::Page
         the pooler's) connection limit. For web, raising `WEB_CONCURRENCY` on one host is
         still the cheaper first move — Puma workers share memory through
         `preload_app!` — and replicas of a proxied role are all targets of the
-        role's one dash-proxy service on that host.
+        role's one dash-proxy service on that host. [Worker processes](/docs/worker-processes)
+        sizes that worker count per host.
 
         Replicas share the host's volumes: fine for read-only config or a
         shared cache, wrong for a per-process store, so dash warns when a

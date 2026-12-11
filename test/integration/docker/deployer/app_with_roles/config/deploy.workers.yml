@@ -1,0 +1,16 @@
+servers:
+  web:
+    hosts:
+      - vm1
+      - vm2
+  workers:
+    hosts:
+      - vm3
+    # A stand-in preforking server: TTIN and TTOU change its worker count, like Puma's.
+    cmd: cluster-server
+    healthcheck: false
+    workers:
+      memory: 1M
+      base_memory: 1M
+      max: 4
+      process_pattern: cluster-worker

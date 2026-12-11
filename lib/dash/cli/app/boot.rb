@@ -5,12 +5,17 @@ class Dash::Cli::App::Boot
   SHORT_CONTAINER_ID_LENGTH = 12
 
   attr_reader :host, :role, :version, :barrier, :sshkit, :cli
-  delegate :execute, :capture_with_info, :capture_with_pretty_json, :info, :error, :upload!, to: :sshkit
+  delegate :execute, :capture_with_info, :capture_with_pretty_json, :info, :warn, :error, :upload!, to: :sshkit
   delegate :run_hook, to: :cli
   delegate :assets?, :running_proxy?, to: :role
 
-  def initialize(host, role, sshkit, version, barrier, cli)
+  # `workers` is a worker count to boot with instead of the recorded or computed one - how
+  # `dash scale workers` re-boots a host whose app server does not answer its signals - and
+  # `record` keeps it on the host once the new containers are up, before the old ones stop.
+  def initialize(host, role, sshkit, version, barrier, cli, workers: nil, record: false)
     @host = host
+    @requested_workers = workers
+    @record_workers = record
     @role = role
     @version = version
     @barrier = barrier
@@ -26,9 +31,13 @@ class Dash::Cli::App::Boot
 
       @state = capture_boot_state
       announce_replicas if role.replicas.scalable?
+      plan_workers if role.workers
       old_versions = old_versions_renamed_if_clashing
 
-      wait_at_barrier if queuer?
+      if queuer?
+        wait_at_barrier
+        recheck_memory if workers
+      end
 
       begin
         start_new_versions
@@ -39,13 +48,44 @@ class Dash::Cli::App::Boot
       end
 
       release_barrier if gatekeeper?
+      Dash::Cli::App::WorkersRecord.write(sshkit, app, role: role, host: host, count: workers.count) if @record_workers && workers&.env_count
 
       stop_old_versions(old_versions)
     end
   end
 
   private
-    attr_reader :state
+    attr_reader :state, :workers
+
+    # The worker count for this host, said before anything starts, and the memory preflight:
+    # a host that cannot hold the new containers fails here, before `docker run`, unless
+    # `boot/memory_check: warn`. A failing primary closes the barrier like a failed boot,
+    # or the other roles would wait on it for ever.
+    def plan_workers
+      @workers = Dash::Cli::App::WorkerPlan.new(role, host, replicas: state.count, recorded: state.workers_snapshot.recorded,
+        stats: state.workers_snapshot.stats, requested: @requested_workers)
+
+      info "Booting #{role} on #{host} with #{workers}"
+      warn "#{role.workers.env} is set in the env of #{role} on #{host}, which wins over the count dash computes" if workers.hand_set
+
+      workers.check_memory!.each { |warning| warn warning }
+    rescue
+      close_barrier if gatekeeper?
+      raise
+    end
+
+    # A role that waited for the primary checks memory again: on a host the primary shares,
+    # the primary's new container now holds memory the first reading counted as free.
+    def recheck_memory
+      return unless role.workers.memory?
+
+      memory = Dash::Cli::App::WorkerPlan.snapshot(sshkit, role, host).stats[:memory]
+      return warn("Could not read the memory of #{host} again, so #{role}'s workers were checked against the first reading only") unless memory
+
+      @workers = Dash::Cli::App::WorkerPlan.new(role, host, replicas: state.count, stats: workers.stats.merge(memory: memory),
+        requested: workers.count)
+      workers.check_memory!.each { |warning| warn warning }
+    end
 
     # Every answer comes back from one round trip, which means the running versions are
     # read before any rename happens. When a clashing container IS the running one, the
@@ -108,7 +148,7 @@ class Dash::Cli::App::Boot
     # spent re-reading something the host had already said.
     def run_replica(replica)
       hostname = "#{host.to_s[0...51].chomp(".")}-#{SecureRandom.hex(6)}"
-      capture_with_info(*app(replica).run(hostname: hostname)).strip
+      capture_with_info(*app(replica).run(hostname: hostname, workers: workers&.env_count)).strip
     end
 
     # A role behind the proxy lets `dash-proxy deploy` block on the host until the
@@ -196,7 +236,8 @@ class Dash::Cli::App::Boot
       yield
     ensure
       replicas = ", #{state.count} replicas" if role.replicas.scalable?
-      @timing.detail = format("healthy after %.1fs%s", Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, replicas)
+      worker_count = ", #{workers.count} workers" if workers&.count
+      @timing.detail = format("healthy after %.1fs%s%s", Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, replicas, worker_count)
     end
 
     def barrier_role?

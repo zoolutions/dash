@@ -24,7 +24,8 @@ class Dash::Diagnostics::Doctor < Dash::Diagnostics::Base
     drift: "Drift",
     pool: "Pool",
     controller: "Controller",
-    signal: "Signals"
+    signal: "Signals",
+    workers: "Workers"
   }.freeze
 
   STATUS_COLORS = { ok: :green, warn: :yellow, fail: :red }.freeze
@@ -70,7 +71,7 @@ class Dash::Diagnostics::Doctor < Dash::Diagnostics::Base
   def run
     pool = pool_check_results
     @results = without_pool(:ssh) { host_check_results } + without_pool(:dns) { endpoint_check_results } +
-      config_check_results + pool + controller_check_results + signal_check_results + drift_check_results
+      config_check_results + pool + controller_check_results + signal_check_results + worker_check_results + drift_check_results
   end
 
   def failures
@@ -154,6 +155,12 @@ class Dash::Diagnostics::Doctor < Dash::Diagnostics::Base
       Dash::Diagnostics::Doctor::SignalChecks.new.run
     rescue StandardError => e
       [ Result.new(:signal, "signals", :warn, "could not check the autoscale signals (#{e.class}: #{e.message})") ]
+    end
+
+    def worker_check_results
+      Dash::Diagnostics::Doctor::WorkerChecks.new.run
+    rescue StandardError => e
+      [ Result.new(:workers, "workers", :warn, "could not check the worker counts (#{e.class}: #{e.message})") ]
     end
 
     def without_pool(check)

@@ -11,6 +11,10 @@ class Dash::Commands::App < Dash::Commands::Base
   # can tell "nothing runs" from "could not ask" - the chain's `;` hides the exit status.
   ACTIVE_CONTAINERS_UNREADABLE = "--unreadable--"
 
+  # Heads each container's process list in a #worker_processes capture. `docker top`
+  # prints a PID column first, so no process line starts with it.
+  WORKER_CONTAINER_MARKER = "--container--"
+
   # The two halves of a #boot_state or #stale_state capture, raw. Callers decide what an
   # empty half means; the separator line itself is dropped.
   def self.split_state(output)
@@ -20,6 +24,28 @@ class Dash::Commands::App < Dash::Commands::Base
   # Every segment of a #boot_states capture, raw, in the order they were asked.
   def self.split_states(output)
     output.to_s.split(/^#{Regexp.escape(BOOT_STATE_SEPARATOR)}$/, -1)
+  end
+
+  # { container name => processes matching `pattern` } out of a #worker_processes
+  # capture, or nil when the running containers could not be listed at all. Counted here
+  # rather than with `grep -c`, which exits 1 on no match. Each list's first line is
+  # `docker top`'s header, never a process.
+  def self.worker_counts(output, pattern:)
+    return if output.to_s.lines.any? { |line| line.strip == ACTIVE_CONTAINERS_UNREADABLE }
+
+    current = header = nil
+
+    output.to_s.lines.each_with_object({}) do |line, counts|
+      if line.start_with?("#{WORKER_CONTAINER_MARKER} ")
+        current = line.delete_prefix("#{WORKER_CONTAINER_MARKER} ").strip
+        counts[current] = 0
+        header = true
+      elsif header
+        header = false
+      elsif current && line.include?(pattern)
+        counts[current] += 1
+      end
+    end
   end
 
   attr_reader :role, :host, :replica
@@ -43,7 +69,9 @@ class Dash::Commands::App < Dash::Commands::Base
     self.class.new(config, role: role, host: host, replica: replica)
   end
 
-  def run(hostname: nil)
+  # `workers` is the role's worker count for this host (Dash::Cli::App::WorkerPlan), set in
+  # its variable. nil leaves the command exactly as it was before workers existed.
+  def run(hostname: nil, workers: nil)
     docker :run,
       "--detach",
       "--restart", role.restart_policy,
@@ -56,6 +84,7 @@ class Dash::Commands::App < Dash::Commands::Base
       *([ "--env", "KAMAL_DESTINATION=\"#{config.destination}\"" ] if config.destination),
       *([ "--env", "DASH_REPLICA=\"#{replica}\"" ] if slotted?),
       *role.env_args(host),
+      *(argumentize("--env", { role.workers.env => workers }) if workers),
       *role.logging_args,
       *config.volume_args,
       *role.asset_volume_args,
@@ -123,6 +152,69 @@ class Dash::Commands::App < Dash::Commands::Base
     pipe container_id_for_version(version), xargs(docker(:kill, "--signal=#{signal}"))
   end
 
+  # Every running container of the role, each name followed by its `docker top` process
+  # list - what Commands::App.worker_counts counts the live workers in. `docker top` needs
+  # a PID column, so `args` alone is refused. A container that cannot be listed (one
+  # restarting) is a name with no processes, never a failed command; a `docker ps` that
+  # fails prints ACTIVE_CONTAINERS_UNREADABLE, never an empty list.
+  # One `sh -c`, so SSHKit's command map never sees the leading `{`.
+  def worker_processes
+    shell pipe(
+      [ "{", *active_containers, "||", :echo, ACTIVE_CONTAINERS_UNREADABLE, ";", "}" ],
+      [ :while, :read, "name;", :do,
+        :if, :"[", "\"$name\"", "=", ACTIVE_CONTAINERS_UNREADABLE, "];", :then, :echo, "\"$name\";",
+        :else, :echo, "\"#{WORKER_CONTAINER_MARKER} $name\";", :docker, :top, "\"$name\"", "-o", "pid,args", "||", "true;", "fi;", :done ])
+  end
+
+  # Where `dash scale workers` leaves the count it set on this host, so the next deploy
+  # boots with it: under the app directory, so it is per service and destination, and
+  # `dash app remove` takes it away.
+  def workers_record_path
+    File.join(config.app_directory, "workers", role.name)
+  end
+
+  def write_workers_record(count)
+    combine make_directory_for(workers_record_path), write([ :echo, count.to_i ], workers_record_path)
+  end
+
+  def remove_workers_record
+    [ :rm, "-f", workers_record_path ]
+  end
+
+  def read_workers_record
+    [ :cat, workers_record_path, "2>", "/dev/null" ]
+  end
+
+  # Sends a `workers/signals` signal to the app server's master: PID 1 with `docker kill`,
+  # or with `master: child` the oldest child of PID 1, found through /proc inside the
+  # container so the image needs no procps.
+  def signal_master(signal, container:)
+    if role.workers.master == "child"
+      docker :exec, container, *shell([
+        "for p in $(ls /proc | grep -E \"^[0-9]+$\" | sort -n); do",
+        "if grep -qE \"^PPid:[[:space:]]+1$\" /proc/$p/status 2>/dev/null; then kill -s #{signal} $p; exit $?; fi;",
+        "done;",
+        "echo \"no child of PID 1 to signal\" 1>&2; exit 1"
+      ])
+    else
+      docker :kill, "--signal=#{signal}", container
+    end
+  end
+
+  # Waits on the host until `container` runs `count` workers, or `timeout` seconds pass,
+  # then prints the count it saw last - one round trip however long the app server takes.
+  def wait_for_workers(container:, count:, timeout:)
+    shell [
+      "started=$(date +%s);",
+      "while true; do",
+      "n=$(#{docker(:top, container, "-o", "pid,args").join(" ")} | tail -n +2 | grep -cF -- #{role.workers.process_pattern.shellescape});",
+      "if [ \"$n\" -eq #{count.to_i} ]; then echo \"$n\"; exit 0; fi;",
+      "if [ \"$(( $(date +%s) - started ))\" -ge #{timeout.to_i} ]; then echo \"$n\"; exit 0; fi;",
+      "sleep 1;",
+      "done"
+    ]
+  end
+
   # The slot's container hostname (`--hostname` at boot), which Sidekiq reports as its
   # process's `hostname` - how a drain asks Sidekiq what that container is still working on.
   def container_hostname(version:)
@@ -187,7 +279,8 @@ class Dash::Commands::App < Dash::Commands::Base
       boot_state(version),
       [ :echo, BOOT_STATE_SEPARATOR ],
       [ *active_containers, "||", :echo, ACTIVE_CONTAINERS_UNREADABLE ],
-      *clashes
+      *clashes,
+      *worker_state
   end
 
   def stale_state
@@ -205,6 +298,26 @@ class Dash::Commands::App < Dash::Commands::Base
 
   def ensure_env_directory
     make_directory role.env_directory
+  end
+
+  # What a role with `workers:` adds to the same round trip: the count `dash scale workers`
+  # recorded, every running container's processes (the live worker count), then the host's
+  # CPUs and memory. Nothing for a role without it, whose capture stays exactly what it was.
+  def worker_state
+    return [] unless role.workers
+
+    [ [ :echo, BOOT_STATE_SEPARATOR ], worker_snapshot ]
+  end
+
+  # The recorded count, every running container's processes, then the host's CPUs and
+  # memory, in one round trip (Dash::Cli::App::WorkerPlan.parse_snapshot).
+  def worker_snapshot
+    chain \
+      read_workers_record,
+      [ :echo, BOOT_STATE_SEPARATOR ],
+      worker_processes,
+      [ :echo, BOOT_STATE_SEPARATOR ],
+      Dash::Commands::Server.new(config).stats
   end
 
   private

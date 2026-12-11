@@ -1,0 +1,225 @@
+# How many worker processes one host's containers of a role boot with, and whether they
+# fit, worked out from what the host said before anything starts (Dash::Cli::App::BootState,
+# or one capture of Commands::App#worker_processes plus Commands::Server#stats).
+#
+# In order: a count the role's env sets by hand wins; then a count asked for (`dash scale
+# workers` re-booting a host); then the count `dash scale workers` recorded on the host, so
+# a runtime change survives a deploy; then the count computed from the host's CPUs and
+# memory. Every count but the hand-set one stays within min and max, and a recorded one
+# within what the host fits. The live count is never a source: a role adopting `workers:`
+# and a worker caught mid-restart both run a count nobody chose.
+class Dash::Cli::App::WorkerPlan
+  GIB = 1024**3
+  MIB = 1024**2
+
+  attr_reader :role, :host, :replicas, :new_replicas, :recorded, :stats
+
+  # One plan from one round trip (Commands::App#worker_snapshot), for the paths that boot
+  # containers next to running ones without a boot state of their own: a replica joining a
+  # host, a rollout target. `replicas` is how many containers the host runs once they are
+  # up, `new_replicas` how many of them this boot starts.
+  def self.capture(sshkit, role, host, replicas:, new_replicas:)
+    snapshot = snapshot(sshkit, role, host)
+    new(role, host, replicas: replicas, new_replicas: new_replicas, recorded: snapshot.recorded, stats: snapshot.stats)
+  end
+
+  Snapshot = Data.define(:recorded, :counts, :stats)
+
+  # The recorded count, { container name => live workers } and the host stats, from one
+  # Commands::App#worker_snapshot.
+  def self.snapshot(sshkit, role, host)
+    output = sshkit.capture_with_info(*DASH.app(role: role, host: host).worker_snapshot, raise_on_non_zero_exit: false)
+    parse_snapshot(role, Dash::Commands::App.split_states(output))
+  end
+
+  # The same out of the segments of a capture that ends in a #worker_snapshot.
+  def self.parse_snapshot(role, segments)
+    record, processes, *stats = segments
+
+    Snapshot.new \
+      recorded: Integer(record.to_s.strip, 10, exception: false)&.then { |count| count if count.positive? },
+      counts: Dash::Commands::App.worker_counts(processes.to_s, pattern: role.workers.process_pattern),
+      stats: Dash::HostStats.parse(stats.join("\n#{Dash::Commands::App::BOOT_STATE_SEPARATOR}\n"))
+  end
+
+  # `recorded` is the count `dash scale workers` left on the host, nil when it left none.
+  def initialize(role, host, replicas:, stats:, recorded: nil, requested: nil, new_replicas: replicas)
+    @role = role
+    @host = host.to_s
+    @replicas = replicas
+    @new_replicas = new_replicas
+    @recorded = recorded
+    @stats = stats || {}
+    @requested = requested
+  end
+
+  def workers
+    role.workers
+  end
+
+  def count
+    return @count if defined?(@count)
+
+    @count =
+      if hand_set
+        Integer(hand_set, 10, exception: false) if hand_set != :secret
+      elsif @requested
+        @requested
+      elsif recorded
+        workers.clamp([ recorded, fit ].compact.min)
+      else
+        computed
+      end
+  end
+
+  # The count for `docker run --env`, nil when the role's env already sets the variable.
+  def env_count
+    count unless hand_set
+  end
+
+  def hand_set
+    return @hand_set if defined?(@hand_set)
+
+    @hand_set = role.hand_set_workers(host)
+  end
+
+  def computed
+    workers.count_for(cpus: cpus, mem_total: mem_total, replicas: replicas)
+  end
+
+  def fit
+    workers.fit(mem_total: mem_total, replicas: replicas) if mem_total
+  end
+
+  def cpus
+    stats[:cpus]
+  end
+
+  def mem_total
+    stats.dig(:memory, :total_bytes)
+  end
+
+  def mem_available
+    stats.dig(:memory, :available_bytes)
+  end
+
+  # Where the count comes from: env, secret, requested, recorded or computed.
+  def source
+    if hand_set
+      hand_set == :secret ? "secret" : "env"
+    elsif @requested
+      "requested"
+    elsif recorded
+      "recorded"
+    else
+      "computed"
+    end
+  end
+
+  SOURCES = { "env" => "set in env", "secret" => "set in env by a secret", "requested" => "requested",
+    "recorded" => "set by dash scale workers", "computed" => "computed" }
+
+  # One line for the deploy output: the count, where it came from, and what the host has.
+  def to_s
+    source = SOURCES.fetch(self.source)
+
+    host_facts = [ ("#{cpus} #{"CPU".pluralize(cpus)}" if cpus), (human(mem_total) if mem_total) ].compact.join(", ")
+    fits = ", fit #{fit}" if fit
+    "#{count || "?"} #{"worker".pluralize(count || 2)} in #{workers.env} (#{source}; #{host_facts.presence || "host size unknown"}#{fits})"
+  end
+
+  # Why the new containers do not fit what the host has free now, or nil when they do or
+  # there is nothing to check. `MemAvailable` already holds the running containers, so the
+  # need is the new ones alone, against what is available less the headroom.
+  def memory_shortfall
+    return unless checkable? && mem_total && mem_available
+
+    need = workers.need(count, replicas: new_replicas, overlap: false)
+    return if need <= room
+
+    "#{role} on #{host} needs #{human(need)} for #{new_replicas} #{"container".pluralize(new_replicas)} of #{count} " \
+      "#{"worker".pluralize(count)} (#{human(workers.base_memory)} base + #{count} × #{human(workers.memory)}), but #{free}"
+  end
+
+  # Why `added` more workers in the running containers (`dash scale workers` by signal: no
+  # new container, no base, no overlap) do not fit what the host has free, or nil.
+  def growth_shortfall(added)
+    return unless workers.memory? && added.positive? && mem_total && mem_available
+
+    need = added * workers.memory
+    return if need <= room
+
+    "#{role} on #{host} needs #{human(need)} for #{added} more #{"worker".pluralize(added)} " \
+      "(#{added} × #{human(workers.memory)}), but #{free}"
+  end
+
+  # The memory preflight before a `docker run`: raises Dash::Cli::BootError on a shortfall,
+  # unless `boot/memory_check: warn` (the role's, else the top-level one), and returns the
+  # warnings to print.
+  def check_memory!
+    cpu_warnings = [ ("Could not read the CPUs of #{host}, so #{role} boots its min of #{count} #{"worker".pluralize(count)}" if computed? && cpus.nil?) ].compact
+
+    if memory_unreadable?
+      cpu_warnings + [ "Could not read the memory of #{host}, so #{role}'s workers were not checked against it" ]
+    else
+      cpu_warnings + preflight(memory_shortfall, fix: "Lower #{role}'s workers", anyway: "booting anyway")
+    end
+  end
+
+  # Whether the count comes from the host's CPUs and memory, not from a person.
+  def computed?
+    !hand_set && !@requested && !recorded
+  end
+
+  # The same before `dash scale workers` signals `added` more workers.
+  def check_growth!(added)
+    if workers.memory? && added.positive? && !(mem_total && mem_available)
+      [ "Could not read the memory of #{host}, so #{added} more #{"worker".pluralize(added)} of #{role} were not checked against it" ]
+    else
+      preflight growth_shortfall(added), fix: "Lower the count", anyway: "signalling anyway"
+    end
+  end
+
+  def memory_check
+    role.boot&.memory_check || role.config.boot.memory_check || "fail"
+  end
+
+  # What `min` workers need (old and new containers side by side, with the overlap) against
+  # what is usable.
+  def overlap_need_description
+    need = workers.need(workers.min, replicas: replicas)
+    "#{human(need)}#{" with old and new containers side by side" if workers.overlap?}, more than the #{human(workers.usable(mem_total))} usable"
+  end
+
+  # A check that was due and could not be made, because the host's memory did not read.
+  def memory_unreadable?
+    checkable? && !(mem_total && mem_available)
+  end
+
+  private
+    def preflight(shortfall, fix:, anyway:)
+      return [] unless shortfall
+      return [ "#{shortfall} - #{anyway} (boot/memory_check: warn)" ] if memory_check == "warn"
+
+      raise Dash::Cli::BootError, "#{shortfall}. #{fix}, free memory on #{host}, or set boot/memory_check: warn"
+    end
+
+    # What is available less the headroom: the memory a boot or a signal may take.
+    def room
+      mem_available - mem_total * workers.headroom
+    end
+
+    def free
+      headroom = mem_total * workers.headroom
+      "#{human([ room, 0 ].max)} is free: #{human(mem_available)} available less #{(workers.headroom * 100).round}% headroom " \
+        "(#{human(headroom)} of #{human(mem_total)})"
+    end
+
+    def checkable?
+      workers.memory? && !count.nil?
+    end
+
+    def human(bytes)
+      bytes >= GIB ? format("%.1f GiB", bytes.to_f / GIB) : "#{(bytes.to_f / MIB).round} MiB"
+    end
+end

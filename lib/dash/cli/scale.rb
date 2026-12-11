@@ -30,6 +30,40 @@ class Dash::Cli::Scale < Dash::Cli::Base
     end
   end
 
+  desc "workers ROLE COUNT", "Run COUNT worker processes in every container of ROLE, with the app server's signals (or a re-boot at the running version); COUNT auto goes back to the computed count"
+  option :timeout, type: :numeric, default: 30, desc: "Seconds to wait for a container to reach COUNT before its host is re-booted instead"
+  def workers(role_name, count)
+    role = scalable_role(role_name)
+    return forget_workers(role) if count == "auto"
+
+    count = Integer(count, 10)
+    ensure_workers_within_bounds(role, count)
+    ensure_workers_not_hand_set(role)
+    raise ArgumentError, "--timeout must be 0 or more seconds, not #{options[:timeout]}" if options[:timeout].negative?
+
+    modify(lock: true) do
+      hosts = in_scope(role.hosts)
+      running = running_replicas(role, hosts: hosts).reject { |_host, replicas| replicas.empty? }
+      raise Dash::Cli::BootError, "Nothing of #{role} runs on #{hosts.join(", ")} to change, deploy it first" if running.empty?
+
+      containers = running.to_h { |host, replicas| [ host, replicas.to_h { |replica, version| [ role.replica_name(replica, version), version ] } ] }
+      Dash::Cli::Scale::WorkersPreflight.new(self, role, count: count).run!(containers)
+      signal = Dash::Cli::Scale::WorkersSignal.new(self, role, count: count, timeout: options[:timeout]) if role.workers.signals?
+
+      run_hook "pre-scale-workers", role: role.name, hosts: running.keys.join(","), workers: count.to_s
+
+      reboot = signal ? signal.run(containers) : running.keys
+
+      if reboot.any?
+        say "Re-booting #{role} on #{reboot.join(", ")}: #{signal ? "it did not answer its signals" : "signals: false"}", :yellow
+        Dash::Cli::Scale::WorkersReboot.new(self, role, count: count).run(reboot.to_h { |host| [ host, host_version(role, running[host]) ] })
+      end
+
+      run_hook "post-scale-workers", role: role.name, hosts: running.keys.join(","), workers: count.to_s
+      say "#{role} now runs #{count} #{"worker".pluralize(count)} per container on #{running.size} #{"host".pluralize(running.size)}", :magenta
+    end
+  end
+
   desc "status [ROLE]", "Show the containers of each role per host (or one role)"
   option :json, type: :boolean, default: false, desc: "Print the status as JSON"
   def status(role_name = nil)
@@ -86,6 +120,21 @@ class Dash::Cli::Scale < Dash::Cli::Base
       DASH.run_directory_ensured_on.delete(member.host) if skipped
     end
 
+    # The version names the image, so a container a boot renamed out of the way
+    # (`<version>_replaced_<hex>`) still runs `<version>`.
+    def host_version(role, replicas)
+      version = replicas[1] || replicas.values.first || raise(Dash::Cli::BootError, "Nothing of #{role} runs on a host to scale from, deploy it first")
+      version.sub(/_replaced_\h{16}\z/, "")
+    end
+
+    def using_version(version)
+      old_version = DASH.config.version
+      DASH.config.version = version
+      yield
+    ensure
+      DASH.config.version = old_version
+    end
+
     def deploy_loadbalancer(except: nil)
       targets = DASH.loadbalancer_config.target_hosts - Array(except)
 
@@ -110,6 +159,44 @@ class Dash::Cli::Scale < Dash::Cli::Base
         raise ArgumentError, "#{role} runs #{bounds.min} to #{bounds.max} containers on its #{hosts} #{"host".pluralize(hosts)} " \
           "(replicas min #{role.replicas.min}, max #{role.replicas.max} per host), not #{count}"
       end
+    end
+
+    def ensure_workers_within_bounds(role, count)
+      workers = ensure_workers(role)
+
+      unless count >= workers.min && (workers.max.nil? || count <= workers.max)
+        raise ArgumentError, "#{role} runs #{workers.min} to #{workers.max || "any number of"} workers per container, not #{count}"
+      end
+    end
+
+    def ensure_workers(role)
+      role.workers || raise(ArgumentError, "#{role} has no workers: block in deploy.yml, so dash does not know which variable sets its worker count")
+    end
+
+    # A count set by hand in the role's env wins over the one dash sets, so a change would
+    # not hold past the next re-boot or deploy.
+    def ensure_workers_not_hand_set(role)
+      if (host = in_scope(role.hosts).find { |host| role.hand_set_workers(host) })
+        raise ArgumentError, "#{role.workers.env} is set in the env of #{role} on #{host}, which wins over dash scale workers: remove it from env first"
+      end
+    end
+
+    # `dash scale workers ROLE auto`: removes the recorded count, so the next deploy sizes
+    # each host from its CPUs and memory again. The running containers keep what they run.
+    def forget_workers(role)
+      ensure_workers(role)
+      ensure_workers_not_hand_set(role)
+
+      modify(lock: true) do
+        hosts = in_scope(role.hosts)
+        on(hosts) { |host| execute *DASH.app(role: role, host: host).remove_workers_record }
+        say "#{role}'s next deploy sizes the workers of #{hosts.join(", ")} from its CPUs and memory", :magenta
+      end
+    end
+
+    # The run's --hosts, read directly: DASH.hosts would expand every role's hosts.
+    def in_scope(hosts)
+      DASH.specific_hosts ? hosts & DASH.specific_hosts : hosts
     end
 
     def ensure_within_scale_bounds(role, count)
@@ -189,18 +276,20 @@ class Dash::Cli::Scale < Dash::Cli::Base
 
     # { host => { replica => version } } for every running container of the role, one
     # `docker ps` per host. Hosts run in parallel threads, so the hash is guarded.
-    def running_replicas(role)
+    # Only `hosts` are asked (all the role's by default), so a host out of scope that does
+    # not answer cannot block a scoped change.
+    def running_replicas(role, hosts: role.hosts)
       running = {}
       mutex = Mutex.new
 
-      on(role.hosts) do |host|
+      on(hosts) do |host|
         names = capture_with_info(*DASH.app(role: role, host: host).active_containers).lines.map(&:strip)
         replicas = names.filter_map { |name| [ role.replica_from_name(name), role.version_from_name(name) ] if role.replica_from_name(name) }.reverse.to_h
 
         mutex.synchronize { running[host.to_s] = replicas }
       end
 
-      role.hosts.to_h { |host| [ host, running.fetch(host, {}) ] }
+      hosts.to_h { |host| [ host, running.fetch(host, {}) ] }
     end
 
     # New replicas boot at the version their host already runs. Hosts are grouped by that
@@ -236,21 +325,6 @@ class Dash::Cli::Scale < Dash::Cli::Base
       run_hook "post-scale-in", role: role.name, hosts: hosts.join(","), replicas: count.to_s
     end
 
-    # The version names the image, so a container a boot renamed out of the way
-    # (`<version>_replaced_<hex>`) still runs `<version>`.
-    def host_version(role, replicas)
-      version = replicas[1] || replicas.values.first || raise(Dash::Cli::BootError, "Nothing of #{role} runs on a host to scale from, deploy it first")
-      version.sub(/_replaced_\h{16}\z/, "")
-    end
-
-    def using_version(version)
-      old_version = DASH.config.version
-      DASH.config.version = version
-      yield
-    ensure
-      DASH.config.version = old_version
-    end
-
     def print_status(role)
       return say("#{role[:role]}: #{role[:error]}", :red) if role[:error]
 
@@ -261,12 +335,22 @@ class Dash::Cli::Scale < Dash::Cli::Base
         say format("  %-20s %-3s %s", host, "-", "no replicas running") if replicas.empty?
 
         replicas.each do |replica|
-          say format("  %-20s %-3s %-20s %s", host, replica[:replica], replica[:version], replica[:status])
+          workers = "  #{replica[:workers] || "?"} #{"worker".pluralize(replica[:workers] || 2)}" if role[:workers]
+          say format("  %-20s %-3s %-20s %s%s", host, replica[:replica], replica[:version], replica[:status], workers)
         end
       end
 
+      print_workers(role[:workers]) if role[:workers]
       role[:unread].each { |host| say format("  %-20s %-3s %s", host[:host], "-", "could not read (#{host[:error]})"), :red }
       Array(role[:members]).each { |member| print_member(member) }
+    end
+
+    def print_workers(workers)
+      workers[:hosts].each do |host, plan|
+        facts = [ ("#{plan[:cpus]} CPUs" if plan[:cpus]), ("fit #{plan[:fit]}" if plan[:fit]) ].compact.join(", ")
+        source = [ (Dash::Cli::App::WorkerPlan::SOURCES[plan[:source]] unless plan[:source] == "computed"), "computed #{plan[:computed]}" ].compact.join(", ")
+        say format("  %-20s %s", host, "#{workers[:env]}: a deploy boots #{plan[:target] || "?"} (#{source}#{", #{facts}" if facts.present?})")
+      end
     end
 
     def print_member(member)

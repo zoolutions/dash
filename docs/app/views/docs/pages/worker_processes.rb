@@ -1,0 +1,166 @@
+# frozen_string_literal: true
+
+# Sizing the forked worker processes of an app server (Puma, Unicorn, Pitchfork) per host,
+# the deploy's memory preflight, and changing the count at runtime with signals. Key-by-key
+# detail lives in the generated Roles reference; this page explains how the pieces fit.
+class Views::Docs::Pages::WorkerProcesses < DocsUI::Page
+  title "Worker processes"
+  eyebrow "Deploying"
+
+  def lead = "Size the app server's workers per host from its CPUs and memory, and change them without a redeploy."
+
+  def content
+    why
+    sizing
+    preflight
+    runtime
+    reading_it
+  end
+
+  private
+
+  def why
+    DocsUI::Section("Why one env var is not enough") do
+      md <<~'MD'
+        `replicas` and `dash scale set` change how many containers run. The
+        processes inside a container, the cluster workers Puma, Unicorn and
+        Pitchfork fork from a preloaded master, are a plain env var
+        (`WEB_CONCURRENCY` by convention). That has three costs:
+
+        - **One value per role.** Every host gets the same count, whatever its size.
+        - **No memory model.** A count that suits the CPUs can still exhaust the
+          RAM during a deploy, when the old and the new container both run for
+          the whole boot-and-drain window. On a host with no swap that stalls the
+          host: workers miss their check-ins, logs back up, health checks hang.
+        - **Redeploy to change it.** A new count needs a deploy, which runs that
+          overlap again on every host.
+
+        The `workers:` block on a role fixes all three. Without it nothing
+        changes: the variable is whatever `env` says.
+      MD
+    end
+  end
+
+  def sizing
+    DocsUI::Section("Sizing per host") do
+      md <<~'MD'
+        dash reads each host's online CPUs and `MemTotal` before it boots there,
+        and sets the count with `--env` on that host's `docker run`:
+
+        ```
+        count  = clamp(min(floor(cpus × per_cpu), fit), min, max)
+        usable = MemTotal × (1 − headroom)
+        need   = replicas × (base_memory + count × memory) × (overlap ? 2 : 1)
+        fit    = the largest count with need ≤ usable
+        ```
+
+        `memory` is what one worker costs after warm-up (its private memory, not
+        what `ps` shows shared with the master); `base_memory` is the master and
+        its preloaded heap, counted once per container. Without `memory` only the
+        CPUs count. `fit` assumes the role has the host's memory to itself, so
+        roles that share a host need a `headroom` that leaves room for each other.
+        Every deploy sizes each host afresh, unless `dash scale workers` recorded a
+        count there (below). The deploy names each host's count and where it came from:
+
+        ```
+        Booting web on 10.0.0.11 with 3 workers in WEB_CONCURRENCY (computed; 4 CPUs, 7.6 GiB, fit 3)
+        ```
+
+        A `WEB_CONCURRENCY` you set yourself in `env` still wins, with a warning,
+        so an existing deploy.yml keeps working until you remove it.
+      MD
+      DocsUI::Code(<<~YAML, filename: "config/deploy.yml", lexer: :yaml)
+        servers:
+          web:
+            hosts: [ 10.0.0.11, 10.0.0.12 ]
+            workers:
+              memory: 900M        # per worker, after warm-up
+              base_memory: 700M   # the master and its preloaded heap
+              min: 1
+              max: 8
+      YAML
+    end
+  end
+
+  def preflight
+    DocsUI::Section("The memory preflight") do
+      md <<~'MD'
+        Right before `docker run` on each host, the deploy reads the host's
+        `MemAvailable`, which already counts the containers running now. When
+        the new containers need more than that, less the headroom, the host fails
+        before it starts anything, and the message names the numbers:
+
+        ```
+        web on 10.0.0.11 needs 2.4 GiB for 1 container of 2 workers (700 MiB base + 2 × 900 MiB),
+        but 1.4 GiB is free: 2.0 GiB available less 15% headroom (614 MiB of 4.0 GiB)
+        ```
+
+        A role that boots after the primary, on a host the primary shares, reads
+        `MemAvailable` again once the primary's new container is up.
+        `boot/memory_check: warn` (top level, or on the role's own `boot`)
+        prints the same line and boots anyway. `dash doctor` runs the same check
+        per host, under **Workers**, so you can see it before a deploy.
+      MD
+    end
+  end
+
+  def runtime
+    DocsUI::Section("Changing the count at runtime") do
+      md <<~'MD'
+        `dash scale workers web 3` takes the deploy lock and changes every
+        running container of the role in place: it sends the master
+        `signals/up` (TTIN) or `signals/down` (TTOU), once per worker of
+        difference, then waits on the host until `docker top` shows the count.
+        No second container starts, so the host never holds old and new at once.
+        Before any signal, it checks that the workers it adds fit what each host
+        has free, the same way and with the same `boot/memory_check` as a deploy.
+
+        Each host that reaches the count records it, and every later deploy
+        boots with it, clamped to `min`, `max` and the fit.
+        `dash scale workers web auto` forgets the recorded count, so deploys size
+        each host from its CPUs and memory again; the running containers keep
+        what they run until then. A role whose `env` sets the variable by hand is
+        refused: that value would win at the next re-boot.
+
+        A signal changes the running server, not the container's env, so a
+        container that restarts on its own (a crash under the restart policy, a
+        Docker or host restart) comes back with the count it booted with, until
+        the next deploy. The record is per host: a host that joins later, or a
+        pool member started after the change, boots its computed count, and one
+        that was down when you ran `auto` keeps its record.
+
+        Puma, Unicorn and Pitchfork all answer TTIN and TTOU. When PID 1 is a
+        supervisor such as Thruster or tini, which does not pass them on, set
+        `master: child`: dash then signals the oldest child of PID 1, found
+        through `/proc` inside the container. It is the default when `cmd` in
+        deploy.yml starts with one; dash does not read the image's own CMD, so
+        an image that starts its server under Thruster needs it set by hand.
+        `process_pattern` is the text dash counts workers by (Puma's
+        `cluster worker` by default).
+
+        A host whose container cannot be counted, does not take the signal, or
+        does not reach the count within `--timeout` seconds is re-booted
+        instead, at the version it runs, with the new count. `signals: false`
+        always re-boots, one host at a time. A re-boot brings back the old and new
+        overlap for that host, so the memory preflight runs first.
+      MD
+    end
+  end
+
+  def reading_it
+    DocsUI::Section("Reading it") do
+      md <<~'MD'
+        - `dash scale status web` shows each container's live workers and, per
+          host, what a deploy would boot there; `--json` and the MCP
+          `scale_status` tool carry the same under `workers`.
+        - `dash doctor` reports the fit per host: ok, a warning where even `min`
+          workers cannot fit old and new containers together, and a failure where
+          a deploy now would fail its preflight.
+        - The hooks `pre-scale-workers` and `post-scale-workers` get
+          `DASH_ROLE`, `DASH_HOSTS` and `DASH_WORKERS`.
+
+        Every key is in the [Roles](/docs/role) reference.
+      MD
+    end
+  end
+end
