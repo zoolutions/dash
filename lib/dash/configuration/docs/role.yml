@@ -62,9 +62,13 @@ servers:
     # A role using this key needs the role-first iteration of `boot/parallel_roles`.
     # Kamal turns it on for you when you have not set it; an explicit
     # `parallel_roles: false` is a conflict and raises instead.
+    #
+    # `memory_check` overrides the top-level `boot/memory_check` for this role (see
+    # Workers below). A role `boot` that sets nothing else paces nothing.
     boot:
       limit: 25%
       wait: 10
+      memory_check: warn
 
     # Replicas
     #

@@ -1,0 +1,76 @@
+require "test_helper"
+
+class CommandsAppWorkersTest < ActiveSupport::TestCase
+  setup do
+    @config = {
+      service: "app", image: "dhh/app", registry: { "username" => "dhh", "password" => "secret" },
+      builder: { "arch" => "amd64" },
+      servers: {
+        "web" => { "hosts" => [ "1.1.1.1" ], "workers" => { "memory" => "900M" } },
+        "thrust" => { "hosts" => [ "1.1.1.2" ], "cmd" => "bin/thrust bin/rails server", "workers" => { "process_pattern" => "worker" } },
+        "jobs" => { "hosts" => [ "1.1.1.3" ], "healthcheck" => false }
+      }
+    }
+  end
+
+  test "run sets the worker count in the role's variable" do
+    assert_match "--env WEB_CONCURRENCY=\"3\"", new_command.run(workers: 3).join(" ")
+  end
+
+  test "run without a count leaves the command as it always was" do
+    assert_equal new_command(role: "jobs", host: "1.1.1.3").run.join(" "), new_command(role: "jobs", host: "1.1.1.3").run(workers: nil).join(" ")
+    assert_no_match(/WEB_CONCURRENCY/, new_command.run.join(" "))
+  end
+
+  test "worker_processes lists every running container's processes under its name" do
+    command = new_command.worker_processes.join(" ")
+
+    assert_equal "docker ps --filter label=service=app --filter label=destination= --filter label=role=web --filter status=running --filter status=restarting " \
+      "--format \"{{.Names}}\" | while read name; do echo \"#{Dash::Commands::App::WORKER_CONTAINER_MARKER} $name\"; docker top \"$name\" -o pid,args; done", command
+  end
+
+  test "worker_counts counts the processes matching the pattern per container" do
+    output = <<~OUTPUT
+      #{Dash::Commands::App::WORKER_CONTAINER_MARKER} app-web-123
+      PID                 COMMAND
+      18060               puma 7.2.4 (tcp://0.0.0.0:3000) [app]
+      18074               puma: cluster worker 0: 1 [app]
+      18078               puma: cluster worker 1: 1 [app]
+      #{Dash::Commands::App::WORKER_CONTAINER_MARKER} app-web.2-123
+      PID                 COMMAND
+      19000               puma 7.2.4 (tcp://0.0.0.0:3000) [app]
+      #{Dash::Commands::App::WORKER_CONTAINER_MARKER} app-web.3-123
+    OUTPUT
+
+    assert_equal({ "app-web-123" => 2, "app-web.2-123" => 0, "app-web.3-123" => 0 }, Dash::Commands::App.worker_counts(output, pattern: "cluster worker"))
+  end
+
+  test "signal_master sends the signal to PID 1 with docker kill" do
+    assert_equal "docker kill --signal=TTIN app-web-123", new_command.signal_master("TTIN", container: "app-web-123").join(" ")
+  end
+
+  test "signal_master sends the signal to the oldest child of PID 1 under a supervisor" do
+    command = new_command(role: "thrust", host: "1.1.1.2").signal_master("TTOU", container: "app-thrust-123").join(" ")
+
+    assert command.start_with?("docker exec app-thrust-123 sh -c '"), command
+    assert_match "sort -n", command
+    assert_match "^PPid:[[:space:]]+1$", command
+    assert_match "kill -s TTOU $p", command
+  end
+
+  test "wait_for_workers waits on the host until the count matches, then prints it" do
+    command = new_command.wait_for_workers(container: "app-web-123", count: 3, timeout: 30).join(" ")
+
+    assert command.start_with?("sh -c '"), command
+    assert_match "docker top app-web-123 -o pid,args | grep -cF -- ", command
+    assert_match "grep -cF -- cluster\\ worker);", command
+    assert_match "-eq 3 ]", command
+    assert_match "-ge 30 ]", command
+  end
+
+  private
+    def new_command(role: "web", host: "1.1.1.1")
+      config = Dash::Configuration.new(@config, version: "999")
+      Dash::Commands::App.new(config, role: config.role(role), host: host)
+    end
+end

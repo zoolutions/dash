@@ -14,6 +14,12 @@ class Dash::Configuration::Boot
 
   MEMORY_CHECKS = %w[ fail warn ]
 
+  # Whether this boot paces hosts at all. A role's `boot` that only sets memory_check does
+  # not, so it neither needs nor turns on the role-first iteration of parallel_roles.
+  def pacing?
+    boot_config.except("memory_check").present?
+  end
+
   # `fail` or `warn`, or nil when unset - a role's boot then defers to the top-level one.
   def memory_check
     boot_config["memory_check"]&.to_s

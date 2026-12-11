@@ -1,6 +1,6 @@
 class Dash::Cli::App::RolloutBoot
   attr_reader :host, :role, :version, :sshkit
-  delegate :execute, :capture_with_info, :error, :upload!, to: :sshkit
+  delegate :execute, :capture_with_info, :info, :warn, :error, :upload!, to: :sshkit
 
   def initialize(host, role, sshkit, version)
     @host = host
@@ -11,6 +11,7 @@ class Dash::Cli::App::RolloutBoot
 
   def run
     ensure_not_already_deployed
+    plan_workers if role.workers
 
     begin
       start_rollout_target
@@ -40,7 +41,7 @@ class Dash::Cli::App::RolloutBoot
 
       endpoints = replicas.map do |replica|
         hostname = "#{host.to_s[0...51].chomp(".")}-#{SecureRandom.hex(6)}"
-        execute *app(replica).run(hostname: hostname)
+        execute *app(replica).run(hostname: hostname, workers: @workers&.env_count)
 
         capture_with_info(*app(replica).container_id_for_version(version)).strip.tap do |endpoint|
           raise Dash::Cli::BootError, "Failed to get endpoint for #{role} on #{host}, did the container boot?" if endpoint.empty?
@@ -48,6 +49,14 @@ class Dash::Cli::App::RolloutBoot
       end
 
       execute *app.rollout_deploy(targets: endpoints)
+    end
+
+    # The rollout target runs next to the live version, so it gets the live worker count
+    # and has to fit beside it.
+    def plan_workers
+      @workers = Dash::Cli::App::WorkerPlan.capture(sshkit, role, host, replicas: replicas.size * 2, new_replicas: replicas.size)
+      info "Booting the #{role} rollout target on #{host} with #{@workers}"
+      @workers.check_memory!.each { |warning| warn warning }
     end
 
     def stop_rollout_target

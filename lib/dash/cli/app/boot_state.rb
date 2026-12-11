@@ -10,7 +10,10 @@ class Dash::Cli::App::BootState
   def initialize(role, output)
     @role = role
 
-    clash, running, names, *clashes = Dash::Commands::App.split_states(output).map(&:strip)
+    segments = Dash::Commands::App.split_states(output)
+    clash, running, names = segments.shift(3).map(&:strip)
+    clashes = segments.shift(role.replica_numbers.size - 1).map(&:strip)
+    read_workers(segments) if role.workers
 
     # The whole line, never a substring: a version may contain the marker's characters.
     if names&.lines&.any? { |line| line.strip == Dash::Commands::App::ACTIVE_CONTAINERS_UNREADABLE }
@@ -19,6 +22,15 @@ class Dash::Cli::App::BootState
 
     @clashes = { 1 => clash.presence }.merge(clashes.each.with_index(2).to_h { |id, replica| [ replica, id.presence ] })
     @running = running_by_replica(running.presence, names&.lines&.map(&:strip)&.reject(&:empty?))
+  end
+
+  # The worker count of each running container of the role, by name, and what the host
+  # said about its CPUs and memory - both nil for a role without `workers:`.
+  attr_reader :worker_counts, :host_stats
+
+  # The live worker counts of the containers running now, for Dash::Cli::App::WorkerPlan.
+  def live_workers
+    worker_counts.to_h.values
   end
 
   # How many replicas this boot starts: the slots running now, never fewer than min (so a
@@ -50,6 +62,12 @@ class Dash::Cli::App::BootState
   end
 
   private
+    def read_workers(segments)
+      processes, *stats = segments
+      @worker_counts = Dash::Commands::App.worker_counts(processes, pattern: role.workers.process_pattern)
+      @host_stats = Dash::HostStats.parse(stats.join("\n#{Dash::Commands::App::BOOT_STATE_SEPARATOR}\n"))
+    end
+
     # Every slot's version comes out of its container's name. Slot 1's own `--latest` read
     # wins for slot 1 (it prefers the latest image, as it always has), unless it is really
     # another slot's whole name: on a role that was scalable and no longer is, `--latest`

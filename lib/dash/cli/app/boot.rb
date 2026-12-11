@@ -5,12 +5,15 @@ class Dash::Cli::App::Boot
   SHORT_CONTAINER_ID_LENGTH = 12
 
   attr_reader :host, :role, :version, :barrier, :sshkit, :cli
-  delegate :execute, :capture_with_info, :capture_with_pretty_json, :info, :error, :upload!, to: :sshkit
+  delegate :execute, :capture_with_info, :capture_with_pretty_json, :info, :warn, :error, :upload!, to: :sshkit
   delegate :run_hook, to: :cli
   delegate :assets?, :running_proxy?, to: :role
 
-  def initialize(host, role, sshkit, version, barrier, cli)
+  # `workers` is a worker count to boot with instead of the one read back - how `dash scale
+  # workers` re-boots a host whose app server does not answer its signals.
+  def initialize(host, role, sshkit, version, barrier, cli, workers: nil)
     @host = host
+    @requested_workers = workers
     @role = role
     @version = version
     @barrier = barrier
@@ -26,6 +29,7 @@ class Dash::Cli::App::Boot
 
       @state = capture_boot_state
       announce_replicas if role.replicas.scalable?
+      plan_workers if role.workers
       old_versions = old_versions_renamed_if_clashing
 
       wait_at_barrier if queuer?
@@ -45,7 +49,24 @@ class Dash::Cli::App::Boot
   end
 
   private
-    attr_reader :state
+    attr_reader :state, :workers
+
+    # The worker count for this host, said before anything starts, and the memory preflight:
+    # a host that cannot hold the new containers fails here, before `docker run`, unless
+    # `boot/memory_check: warn`. A failing primary closes the barrier like a failed boot,
+    # or the other roles would wait on it for ever.
+    def plan_workers
+      @workers = Dash::Cli::App::WorkerPlan.new(role, host, replicas: state.count, live: state.live_workers,
+        stats: state.host_stats, requested: @requested_workers)
+
+      info "Booting #{role} on #{host} with #{workers}"
+      warn "#{role.workers.env} is set in the env of #{role} on #{host}, which wins over the count dash computes" if workers.hand_set
+
+      workers.check_memory!.each { |warning| warn warning }
+    rescue
+      close_barrier if gatekeeper?
+      raise
+    end
 
     # Every answer comes back from one round trip, which means the running versions are
     # read before any rename happens. When a clashing container IS the running one, the
@@ -108,7 +129,7 @@ class Dash::Cli::App::Boot
     # spent re-reading something the host had already said.
     def run_replica(replica)
       hostname = "#{host.to_s[0...51].chomp(".")}-#{SecureRandom.hex(6)}"
-      capture_with_info(*app(replica).run(hostname: hostname)).strip
+      capture_with_info(*app(replica).run(hostname: hostname, workers: workers&.env_count)).strip
     end
 
     # A role behind the proxy lets `dash-proxy deploy` block on the host until the
@@ -196,7 +217,8 @@ class Dash::Cli::App::Boot
       yield
     ensure
       replicas = ", #{state.count} replicas" if role.replicas.scalable?
-      @timing.detail = format("healthy after %.1fs%s", Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, replicas)
+      worker_count = ", #{workers.count} workers" if workers&.count
+      @timing.detail = format("healthy after %.1fs%s%s", Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, replicas, worker_count)
     end
 
     def barrier_role?

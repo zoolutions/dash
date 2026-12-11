@@ -6,7 +6,7 @@ class Dash::Cli::Scale::ReplicaJoin
   SHORT_CONTAINER_ID_LENGTH = Dash::Cli::App::Boot::SHORT_CONTAINER_ID_LENGTH
 
   attr_reader :host, :role, :replicas, :sshkit
-  delegate :execute, :capture_with_info, :upload!, :error, to: :sshkit
+  delegate :execute, :capture_with_info, :upload!, :info, :warn, :error, to: :sshkit
 
   # `running` is the slots already running on the host, which stay in the pool.
   def initialize(host, role, replicas, sshkit, running:)
@@ -20,6 +20,7 @@ class Dash::Cli::Scale::ReplicaJoin
   def run
     execute *DASH.auditor(role: role).record_then("Scaled out to replicas #{replicas.join(", ")} at #{DASH.config.version}", app.ensure_env_directory)
     upload! role.secrets_io(host), role.secrets_path, mode: "0600"
+    plan_workers if role.workers
 
     begin
       replicas.each { |replica| start(replica) }
@@ -32,6 +33,14 @@ class Dash::Cli::Scale::ReplicaJoin
   end
 
   private
+    # A new replica runs as many workers as its siblings on the host, and has to fit next
+    # to them: the same count and the same memory preflight as a deploy.
+    def plan_workers
+      @workers = Dash::Cli::App::WorkerPlan.capture(sshkit, role, host, replicas: @running.size + replicas.size, new_replicas: replicas.size)
+      info "Scaling out #{role} on #{host} with #{@workers}"
+      @workers.check_memory!.each { |warning| warn warning }
+    end
+
     # A scale-in stops a replica and leaves its container, so the slot's name can still be
     # taken by a stopped container of this version. `docker rm` refuses a running one, and
     # the slot is not running - that is why it is being added.
@@ -39,7 +48,7 @@ class Dash::Cli::Scale::ReplicaJoin
       execute *app(replica).remove_container(version: DASH.config.version), raise_on_non_zero_exit: false
 
       hostname = "#{host.to_s[0...51].chomp(".")}-#{SecureRandom.hex(6)}"
-      capture_with_info(*app(replica).run(hostname: hostname))
+      capture_with_info(*app(replica).run(hostname: hostname, workers: @workers&.env_count))
     end
 
     # The whole pool, old replicas and new: a deploy replaces the service's target list, so a

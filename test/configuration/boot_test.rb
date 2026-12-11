@@ -17,6 +17,18 @@ class ConfigurationBootTest < ActiveSupport::TestCase
     assert_equal "fail", config_with_boot("memory_check" => "fail").boot.memory_check
   end
 
+  test "a role boot that only sets memory_check paces nothing, so it leaves parallel_roles alone" do
+    deploy = {
+      service: "app", image: "dhh/app", registry: { "username" => "dhh", "password" => "secret" }, builder: { "arch" => "amd64" },
+      servers: { "web" => [ "1.1.1.1" ], "workers" => { "hosts" => [ "1.1.1.3" ], "healthcheck" => false, "boot" => { "memory_check" => "warn" } } },
+      boot: { "parallel_roles" => false }
+    }
+    config = Dash::Configuration.new(deploy)
+
+    assert_equal "warn", config.role(:workers).boot.memory_check
+    assert_not config.parallel_roles?
+  end
+
   test "memory_check refuses anything but fail or warn" do
     error = assert_raises(Dash::ConfigurationError) { config_with_boot("memory_check" => "ignore") }
     assert_equal "boot/memory_check must be fail or warn, got ignore", error.message
