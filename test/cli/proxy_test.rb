@@ -270,7 +270,7 @@ class CliProxyTest < CliTestCase
     stub_lock_release
 
     error = assert_raises(Dash::Cli::LockError) { run_command("boot") }
-    assert_match "dash lock release --server", error.message
+    assert_match "acquire was interrupted", error.message
     assert_not DASH.holding_server_lock?
   end
 

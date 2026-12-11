@@ -368,7 +368,7 @@ module Dash::Cli
                 puts status
 
                 if status.include?(Dash::Commands::Lock::MISSING_DETAILS)
-                  raise LockError, "Server lock has no details, its acquire was interrupted: nobody will release it, not waiting. Check that no deploy is running, then run 'dash lock release --server'"
+                  raise LockError, "Server lock has no details, its acquire was interrupted: nobody will release it, not waiting"
                 end
 
                 details_shown = true
@@ -516,7 +516,7 @@ module Dash::Cli
               puts status
 
               if status.include?(Dash::Commands::Lock::MISSING_DETAILS)
-                raise LockError, "Deploy lock has no details, its acquire was interrupted: nobody will release it, not waiting. Check that no deploy is running, then run 'dash lock release'"
+                raise LockError, "Deploy lock has no details, its acquire was interrupted: nobody will release it, not waiting"
               end
 
               unless status.include?(AUTOMATIC_DEPLOY_LOCK_MESSAGE)

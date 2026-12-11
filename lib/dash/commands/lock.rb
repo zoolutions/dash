@@ -37,11 +37,13 @@ class Dash::Commands::Lock < Dash::Commands::Base
 
   # The directory alone blocks every acquire's mkdir, so it reads as held even when its
   # details are missing or empty. Without the fallback the read printed nothing and exited
-  # 0 (a pipeline exits with base64's status), which every reader took for no lock.
+  # 0 (a pipeline exits with base64's status), which every reader took for no lock. The
+  # fallback stats the directory again: a lock released after the first stat must fail with
+  # "No such file or directory" (no lock, retry) rather than read as interrupted.
   def status
     combine \
       stat_lock_dir,
-      [ "(", *any(combine([ :test, "-s", lock_details_file ], read_lock_details), [ :echo, "\"Message: #{missing_details}\"" ]), ")" ]
+      [ "(", *any(read_lock_details, group(stat_lock_dir, [ :echo, "\"Message: #{missing_details}\"" ])), ")" ]
   end
 
   def ensure_locks_directory
@@ -54,7 +56,7 @@ class Dash::Commands::Lock < Dash::Commands::Base
     end
 
     def release_command
-      scope == :server ? "dash lock release --server" : "dash lock release"
+      [ "dash lock release", ("--server" if scope == :server), ("-d #{config.destination}" if config.destination) ].compact.join(" ")
     end
 
     def write_lock_details(message, version)
@@ -63,10 +65,12 @@ class Dash::Commands::Lock < Dash::Commands::Base
         lock_details_file
     end
 
+    # A redirect, not `cat | base64`: a details file removed mid-read fails the read instead
+    # of piping nothing into a base64 that exits 0.
     def read_lock_details
-      pipe \
-        [ :cat, lock_details_file ],
-        [ :base64, "-d" ]
+      combine \
+        [ :test, "-s", lock_details_file ],
+        [ :base64, "-d", "<", lock_details_file ]
     end
 
     def stat_lock_dir

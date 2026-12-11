@@ -206,7 +206,8 @@ class Views::Docs::Pages::Commands < DocsUI::Page
     DocsUI::Section("The deploy lock", description: "One deploy per destination at a time, and how to clear a lock a cancelled job left behind.") do
       md <<~'MD'
         Every locked command (`deploy`, `redeploy`, `rollback`, `scale`, …)
-        creates `.dash/lock-<service>-<destination>` on the primary host and
+        creates `.dash/lock-<service>-<destination>` (`.dash/lock-<service>`
+        without a destination) on the primary host and
         removes it on the way out: on success, on an error, and on `Ctrl-C`
         (`SIGINT`) or a `SIGTERM`. A release that fails after the command
         failed is printed; the original error still decides the exit status.
@@ -227,7 +228,11 @@ class Views::Docs::Pages::Commands < DocsUI::Page
         ```
 
         `$VERSION` is the `--version` the deploy used. A lock with another
-        version or message belongs to someone else: leave it.
+        version or message belongs to someone else: leave it. The version and
+        message name a revision, not a run, so this is only safe when no other
+        run can deploy that destination meanwhile: put every deploy job for a
+        destination in one `concurrency:` group with `cancel-in-progress:
+        false`, and run the step in the same job.
 
         A cancel that lands inside the acquire itself can leave the lock
         directory without its details. `dash lock status` then reports it

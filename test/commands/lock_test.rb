@@ -11,7 +11,7 @@ class CommandsLockTest < ActiveSupport::TestCase
 
   test "status" do
     assert_equal \
-      "stat .dash/lock-app-production > /dev/null && ( test -s .dash/lock-app-production/details && cat .dash/lock-app-production/details | base64 -d || echo \"Message: No lock details, an acquire was interrupted. Check that no deploy is running, then run dash lock release\" )",
+      "stat .dash/lock-app-production > /dev/null && ( test -s .dash/lock-app-production/details && base64 -d < .dash/lock-app-production/details || ( stat .dash/lock-app-production > /dev/null && echo \"Message: No lock details, an acquire was interrupted. Check that no deploy is running, then run dash lock release -d production\" ) )",
       new_command.status.join(" ")
   end
 
@@ -39,7 +39,7 @@ class CommandsLockTest < ActiveSupport::TestCase
 
   test "server-scoped lock omits service and destination so every deploy collides" do
     assert_equal \
-      "stat .dash/lock-server > /dev/null && ( test -s .dash/lock-server/details && cat .dash/lock-server/details | base64 -d || echo \"Message: No lock details, an acquire was interrupted. Check that no deploy is running, then run dash lock release --server\" )",
+      "stat .dash/lock-server > /dev/null && ( test -s .dash/lock-server/details && base64 -d < .dash/lock-server/details || ( stat .dash/lock-server > /dev/null && echo \"Message: No lock details, an acquire was interrupted. Check that no deploy is running, then run dash lock release --server -d production\" ) )",
       new_command(scope: :server).status.join(" ")
   end
 
@@ -74,13 +74,26 @@ class CommandsLockTest < ActiveSupport::TestCase
     in_scratch_directory do
       FileUtils.mkdir_p(".dash/lock-app-production")
 
-      assert_equal "Message: No lock details, an acquire was interrupted. Check that no deploy is running, then run dash lock release\n", sh(status)
+      assert_equal "Message: No lock details, an acquire was interrupted. Check that no deploy is running, then run dash lock release -d production\n", sh(status)
 
       File.write(".dash/lock-app-production/details", "")
-      assert_equal "Message: No lock details, an acquire was interrupted. Check that no deploy is running, then run dash lock release\n", sh(status)
+      assert_equal "Message: No lock details, an acquire was interrupted. Check that no deploy is running, then run dash lock release -d production\n", sh(status)
 
       sh release
       assert_not File.exist?(".dash/lock-app-production")
+    end
+  end
+
+  # A release landing between status's first stat and its details read: the fallback
+  # stats again, so a lock that is gone fails as missing rather than reading as interrupted.
+  test "the fallback reads a lock released mid-status as missing, not interrupted" do
+    command = new_command.status
+    fallback = command[(command.index("(") + 1)...-1]
+
+    in_scratch_directory do
+      _, error, exit_status = Open3.capture3("sh", "-c", fallback.join(" "))
+      assert_not exit_status.success?
+      assert_match "No such file or directory", error
     end
   end
 
