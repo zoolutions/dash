@@ -164,7 +164,7 @@ class CliMainTest < CliTestCase
       .raises(RuntimeError, "mkdir: cannot create directory ‘kamal/lock-app’: File exists")
 
     SSHKit::Backend::Abstract.any_instance.expects(:capture_with_debug)
-      .with(:stat, ".dash/lock-app", ">", "/dev/null", "&&", :cat, ".dash/lock-app/details", "|", :base64, "-d")
+      .with { |*args| args.first(2) == [ :stat, ".dash/lock-app" ] }
 
     SSHKit::Backend::Abstract.any_instance.expects(:capture_with_info)
       .with(:git, "-C", anything, :"rev-parse", :HEAD)
@@ -200,7 +200,7 @@ class CliMainTest < CliTestCase
       .returns(nil)
 
     SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_debug)
-      .with(:stat, ".dash/lock-app", ">", "/dev/null", "&&", :cat, ".dash/lock-app/details", "|", :base64, "-d")
+      .with { |*args| args.first(2) == [ :stat, ".dash/lock-app" ] }
       .returns("Locked by: alice\nVersion: 999\nMessage: Automatic deploy lock")
 
     Dash::Cli::Base.any_instance.stubs(:sleep)
@@ -236,7 +236,7 @@ class CliMainTest < CliTestCase
       .raises(RuntimeError, "mkdir: cannot create directory ‘kamal/lock-app’: File exists")
 
     SSHKit::Backend::Abstract.any_instance.expects(:capture_with_debug)
-      .with(:stat, ".dash/lock-app", ">", "/dev/null", "&&", :cat, ".dash/lock-app/details", "|", :base64, "-d")
+      .with { |*args| args.first(2) == [ :stat, ".dash/lock-app" ] }
       .returns("Locked by: alice\nVersion: 999\nMessage: Automatic deploy lock")
 
     Dash::Cli::Base.any_instance.stubs(:sleep)
@@ -272,7 +272,7 @@ class CliMainTest < CliTestCase
       .raises(RuntimeError, "mkdir: cannot create directory ‘kamal/lock-app’: File exists")
 
     SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_debug)
-      .with(:stat, ".dash/lock-app", ">", "/dev/null", "&&", :cat, ".dash/lock-app/details", "|", :base64, "-d")
+      .with { |*args| args.first(2) == [ :stat, ".dash/lock-app" ] }
       .returns("Locked by: alice\nVersion: 999\nMessage: Stopping deploys for maintenance")
 
     # A manually held lock must never trigger a wait, even with a long timeout
@@ -365,6 +365,140 @@ class CliMainTest < CliTestCase
       stderred { run_command("deploy") }
     end
     assert_not DASH.holding_lock?
+  end
+
+  # A CI runner cancels or times out a job with INT, then TERM. Neither is a StandardError,
+  # so a release that only ran on `rescue` left the lock behind and every later deploy failed.
+  [ Interrupt.new, SignalException.new("TERM") ].each do |signal|
+    test "deploy interrupted by #{signal.class} inside the lock releases it and re-raises" do
+      Dash::Cli::Main.any_instance.stubs(:invoke)
+      Dash::Cli::Main.any_instance.expects(:invoke).with("dash:cli:proxy:boot", [], base_invoke_options).raises(signal)
+      Dash::Cli::Main.any_instance.expects(:execute_lock_release).once
+
+      raised, output = run_command_raising(signal.class, "deploy")
+
+      assert_same signal, raised
+      assert_match "Releasing the deploy lock...", output
+      assert_not DASH.holding_lock?
+    end
+  end
+
+  test "a release that fails after an interrupt is reported, and the interrupt still propagates" do
+    Dash::Cli::Main.any_instance.stubs(:invoke)
+    Dash::Cli::Main.any_instance.expects(:invoke).with("dash:cli:proxy:boot", [], base_invoke_options).raises(Interrupt)
+    Dash::Cli::Main.any_instance.expects(:execute_lock_release).once.raises(Errno::ECONNRESET)
+
+    raised, output = run_command_raising(Interrupt, "deploy")
+
+    assert_kind_of Interrupt, raised
+    assert_match "Error releasing the deploy lock: Connection reset by peer", output
+    assert_not DASH.holding_lock?
+  end
+
+  test "a release that fails after a clean locked block still fails the deploy" do
+    Dash::Cli::Main.any_instance.stubs(:invoke)
+    Dash::Cli::Main.any_instance.expects(:execute_lock_release).once.raises(Errno::ECONNRESET)
+
+    run_command_raising(Errno::ECONNRESET, "deploy")
+
+    assert_not DASH.holding_lock?
+  end
+
+  # No signal is deferred during the release: a second one ends it there (a CI runner sends
+  # TERM seconds after INT, then KILL). The lock stays for the guarded `dash lock release`.
+  test "a second signal during the release ends it" do
+    Dash::Cli::Main.any_instance.stubs(:invoke)
+    Dash::Cli::Main.any_instance.expects(:invoke).with("dash:cli:proxy:boot", [], base_invoke_options).raises(Interrupt)
+    Dash::Cli::Main.any_instance.expects(:execute_lock_release).once.raises(SignalException.new("TERM"))
+
+    raised, _output = run_command_raising(SignalException, "deploy")
+
+    assert_equal "SIGTERM", raised.message
+    assert_not DASH.holding_lock?
+  end
+
+  test "deploy retries once when the lock is released while its status is read" do
+    Thread.report_on_exception = false
+
+    SSHKit::Backend::Abstract.any_instance.stubs(:execute)
+    Dir.stubs(:chdir)
+
+    SSHKit::Backend::Abstract.any_instance.stubs(:execute)
+      .with { |*arg| arg[0..1] == [ :mkdir, ".dash/lock-app" ] }
+      .raises(RuntimeError, "mkdir: cannot create directory ‘kamal/lock-app’: File exists").then
+      .returns(nil)
+
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_debug)
+      .with { |*args| args.first(2) == [ :stat, ".dash/lock-app" ] }
+      .raises(RuntimeError, "stat: cannot statx '.dash/lock-app': No such file or directory")
+
+    Dash::Cli::Main.any_instance.stubs(:invoke)
+    stub_git_and_registry_mirror
+
+    output = run_command("deploy")
+    assert_no_match /Deploy lock already in place/, output
+    assert_match /Releasing the deploy lock/, output
+  end
+
+  # A `return`, `break` or `throw` out of the locked block is a clean exit, not a failure:
+  # a release that fails then must still fail the command.
+  test "a release that fails after a non-local exit from the locked block raises" do
+    cli = Dash::Cli::Main.new
+    release = -> { raise Errno::ECONNRESET }
+
+    assert_raises(Errno::ECONNRESET) do
+      catch(:done) { cli.send(:releasing, "deploy lock", release) { throw :done } }
+    end
+  end
+
+  test "deploy with --lock-wait fails at once on a lock whose acquire was interrupted" do
+    Thread.report_on_exception = false
+
+    SSHKit::Backend::Abstract.any_instance.stubs(:execute)
+    Dir.stubs(:chdir)
+
+    SSHKit::Backend::Abstract.any_instance.stubs(:execute)
+      .with { |*arg| arg[0..1] == [ :mkdir, ".dash/lock-app" ] }
+      .raises(RuntimeError, "mkdir: cannot create directory ‘kamal/lock-app’: File exists")
+
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_debug)
+      .with { |*args| args.first(2) == [ :stat, ".dash/lock-app" ] }
+      .returns("Message: #{Dash::Commands::Lock::MISSING_DETAILS}\n")
+
+    # Nobody is left to release it, so waiting only burns the timeout.
+    Dash::Cli::Base.any_instance.expects(:sleep).never
+
+    stub_git_and_registry_mirror
+
+    error = assert_raises(Dash::Cli::LockError) do
+      run_command("deploy", "--lock-wait", "--lock-wait-timeout", "60", "--lock-wait-interval", "0")
+    end
+    assert_match /acquire was interrupted/, error.message
+  end
+
+  test "deploy with --lock-wait retries when the lock is released while its status is read" do
+    Thread.report_on_exception = false
+
+    SSHKit::Backend::Abstract.any_instance.stubs(:execute)
+    Dir.stubs(:chdir)
+
+    SSHKit::Backend::Abstract.any_instance.stubs(:execute)
+      .with { |*arg| arg[0..1] == [ :mkdir, ".dash/lock-app" ] }
+      .raises(RuntimeError, "mkdir: cannot create directory ‘kamal/lock-app’: File exists").then
+      .returns(nil)
+
+    # The holder released between our failed mkdir and this read.
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_debug)
+      .with { |*args| args.first(2) == [ :stat, ".dash/lock-app" ] }
+      .raises(RuntimeError, "stat: cannot statx '.dash/lock-app': No such file or directory")
+
+    Dash::Cli::Base.any_instance.expects(:sleep).never
+    Dash::Cli::Main.any_instance.stubs(:invoke)
+    stub_git_and_registry_mirror
+
+    output = run_command("deploy", "--lock-wait", "--lock-wait-interval", "0", "--lock-wait-timeout", "60")
+    assert_no_match /Deploy lock is held by:/, output
+    assert_match /Releasing the deploy lock/, output
   end
 
   test "deploy with skipped hooks" do
@@ -1337,7 +1471,7 @@ class CliMainTest < CliTestCase
     "test -d .kamal && test ! -e .dash && mv .kamal .dash || true && mkdir -p .dash",
     # Dash::Cli::Base#acquire_lock / #release_lock, on the primary host
     "/usr/bin/env mkdir .dash/lock-app && echo \"<details>\" > .dash/lock-app/details",
-    "/usr/bin/env rm .dash/lock-app/details && rm -r .dash/lock-app"
+    "/usr/bin/env rm -r .dash/lock-app"
   ].freeze
 
   test "deploy issues no commands beyond the pinned sequence" do
@@ -1426,6 +1560,30 @@ class CliMainTest < CliTestCase
       with_argv([ *command, "-c", "test/fixtures/#{config_file}.yml" ]) do
         stdouted { Dash::Cli::Main.start }
       end
+    end
+
+    # The exception and everything printed before it: run_command's capture loses the output
+    # when the command raises.
+    def run_command_raising(error, *command, config_file: "deploy_simple")
+      raised = nil
+      output = with_argv([ *command, "-c", "test/fixtures/#{config_file}.yml" ]) do
+        stdouted { raised = assert_raises(error) { Dash::Cli::Main.start } }
+      end
+      [ raised, output ]
+    end
+
+    def stub_git_and_registry_mirror
+      SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
+        .with(:git, "-C", anything, :"rev-parse", :HEAD)
+        .returns(Dash::Git.revision)
+
+      SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
+        .with(:git, "-C", anything, :status, "--porcelain")
+        .returns("")
+
+      SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
+        .with { |*args| args.join(" ").end_with?("docker info --format '{{index .RegistryConfig.Mirrors 0}}'") }
+        .returns("")
     end
 
     def run_command_with_config_path(*command, config_path:, destination: nil)

@@ -114,6 +114,7 @@ class Views::Docs::Pages::Commands < DocsUI::Page
     scale_commands
     autoscale_commands
     other_commands
+    deploy_lock
   end
 
   private
@@ -198,6 +199,50 @@ class Views::Docs::Pages::Commands < DocsUI::Page
   def other_commands
     DocsUI::Section("server, registry, lock, prune, secrets, report") do
       command_table OTHERS
+    end
+  end
+
+  def deploy_lock
+    DocsUI::Section("The deploy lock", description: "One deploy per destination at a time, and how to clear a lock a cancelled job left behind.") do
+      md <<~'MD'
+        Every locked command (`deploy`, `redeploy`, `rollback`, `scale`, …)
+        creates `.dash/lock-<service>-<destination>` (`.dash/lock-<service>`
+        without a destination) on the primary host and
+        removes it on the way out: on success, on an error, and on `Ctrl-C`
+        (`SIGINT`) or a `SIGTERM`. A release that fails after the command
+        failed is printed; the original error still decides the exit status.
+
+        A CI runner that cancels or times out a job sends `SIGINT`, then
+        `SIGTERM`, then `SIGKILL` a few seconds later. A release still in
+        flight when the next signal lands does not finish, and the lock stays.
+        Add a step that runs after a cancelled or timed-out deploy and
+        releases the lock only if this run took it:
+
+        ```bash
+        lock=$(dash lock status --json -d staging | jq .lock)
+        if [ "$(jq -r .held <<<"$lock")" = true ] &&
+           [ "$(jq -r .version <<<"$lock")" = "$VERSION" ] &&
+           [ "$(jq -r .message <<<"$lock")" = "Automatic deploy lock" ]; then
+          dash lock release -d staging
+        fi
+        ```
+
+        `$VERSION` is the `--version` the deploy used. A lock with another
+        version or message belongs to someone else: leave it. The version and
+        message name a revision, not a run, so this is only safe when no other
+        run can deploy that destination meanwhile: put every deploy job for a
+        destination in one `concurrency:` group with `cancel-in-progress:
+        false`, and run the step in the same job.
+
+        A cancel that lands inside the acquire itself can leave the lock
+        directory without its details. `dash lock status` then reports it
+        held with the message *No lock details, an acquire was interrupted*,
+        and `--json` shows `held: true` with no version, so the guarded step
+        above leaves it alone and `--lock-wait` fails at once instead of
+        waiting. Check that no deploy is running, then `dash lock release`.
+        The shared server lock can be left the same way; `dash lock status
+        --server` shows it per host, and `dash lock release --server` clears it.
+      MD
     end
   end
 

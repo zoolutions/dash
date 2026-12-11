@@ -10,7 +10,7 @@ class McpReadOnlyTest < McpTestCase
     /\Adocker logs \S+ +( --since [\w:.+-]+ +)? --tail \d+ --timestamps 2>&1\z/,                                       # accessory logs
     /\Adocker container ls --all( --filter \S+)+ --format '\{\{json \.\}\}\{\{"\\t"\}\}\{\{json \(\.Label "role"\)\}\}'\z/,                        # containers
     /\Adocker exec \S+ dash-proxy list --json\z/,                                                         # proxy and load balancer routes
-    %r{\Astat \S+ > /dev/null && cat \S+ \| base64 -d\z},                                                 # deploy lock
+    %r{\Astat (\S+) > /dev/null && \( test -s \1/details && base64 -d < \1/details \|\| \( stat \1 > /dev/null && echo "Message: [^"$`\\]*" \) \)\z}, # deploy lock
     /\Atail -n \d+ \S+\z/,                                                                                # audit log
     /\A(echo --dash-replica-\h+-- ; sh -c 'docker ps [^;]*; docker ps [^']*' \| head -1 \| xargs docker logs --timestamps( --since [\w:.+-]+)? --tail \d+ 2>&1( ; )?)+\z/, # logs, every slot
     /\Adocker inspect \S+ --format '\{\{\.Config\.Image\}\}' \| awk -F: '\{print \$NF\}'\z/,              # doctor: proxy version
