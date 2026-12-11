@@ -103,18 +103,25 @@ class Dash::Cli::App::WorkerPlan
     stats.dig(:memory, :available_bytes)
   end
 
+  # Where the count comes from: env, secret, requested, recorded or computed.
+  def source
+    if hand_set
+      hand_set == :secret ? "secret" : "env"
+    elsif @requested
+      "requested"
+    elsif recorded
+      "recorded"
+    else
+      "computed"
+    end
+  end
+
+  SOURCES = { "env" => "set in env", "secret" => "set in env by a secret", "requested" => "requested",
+    "recorded" => "set by dash scale workers", "computed" => "computed" }
+
   # One line for the deploy output: the count, where it came from, and what the host has.
   def to_s
-    source =
-      if hand_set
-        "set in env#{" by a secret" if hand_set == :secret}"
-      elsif @requested
-        "requested"
-      elsif recorded
-        "set by dash scale workers"
-      else
-        "computed"
-      end
+    source = SOURCES.fetch(self.source)
 
     host_facts = [ ("#{cpus} #{"CPU".pluralize(cpus)}" if cpus), (human(mem_total) if mem_total) ].compact.join(", ")
     fits = ", fit #{fit}" if fit
@@ -150,11 +157,18 @@ class Dash::Cli::App::WorkerPlan
   # unless `boot/memory_check: warn` (the role's, else the top-level one), and returns the
   # warnings to print.
   def check_memory!
+    cpu_warnings = [ ("Could not read the CPUs of #{host}, so #{role} boots its min of #{count} #{"worker".pluralize(count)}" if computed? && cpus.nil?) ].compact
+
     if memory_unreadable?
-      [ "Could not read the memory of #{host}, so #{role}'s workers were not checked against it" ]
+      cpu_warnings + [ "Could not read the memory of #{host}, so #{role}'s workers were not checked against it" ]
     else
-      preflight memory_shortfall, fix: "Lower #{role}'s workers", anyway: "booting anyway"
+      cpu_warnings + preflight(memory_shortfall, fix: "Lower #{role}'s workers", anyway: "booting anyway")
     end
+  end
+
+  # Whether the count comes from the host's CPUs and memory, not from a person.
+  def computed?
+    !hand_set && !@requested && !recorded
   end
 
   # The same before `dash scale workers` signals `added` more workers.

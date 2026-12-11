@@ -9,8 +9,8 @@ class Dash::Cli::App::Boot
   delegate :run_hook, to: :cli
   delegate :assets?, :running_proxy?, to: :role
 
-  # `workers` is a worker count to boot with instead of the one read back - how `dash scale
-  # workers` re-boots a host whose app server does not answer its signals.
+  # `workers` is a worker count to boot with instead of the recorded or computed one - how
+  # `dash scale workers` re-boots a host whose app server does not answer its signals.
   def initialize(host, role, sshkit, version, barrier, cli, workers: nil)
     @host = host
     @requested_workers = workers
@@ -76,9 +76,11 @@ class Dash::Cli::App::Boot
     def recheck_memory
       return unless role.workers.memory?
 
-      stats = Dash::Cli::App::WorkerPlan.snapshot(sshkit, role, host).stats
-      @workers = Dash::Cli::App::WorkerPlan.new(role, host, replicas: state.count, recorded: state.workers_snapshot.recorded,
-        stats: stats, requested: @requested_workers)
+      memory = Dash::Cli::App::WorkerPlan.snapshot(sshkit, role, host).stats[:memory]
+      return warn("Could not read the memory of #{host} again, so #{role}'s workers were checked against the first reading only") unless memory
+
+      @workers = Dash::Cli::App::WorkerPlan.new(role, host, replicas: state.count, stats: workers.stats.merge(memory: memory),
+        requested: workers.count)
       workers.check_memory!.each { |warning| warn warning }
     end
 

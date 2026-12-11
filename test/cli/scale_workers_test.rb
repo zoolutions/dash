@@ -49,6 +49,16 @@ class CliScaleWorkersTest < CliTestCase
     end
   end
 
+  test "workers counts the live workers again right before it signals, after the pre-hook" do
+    stub_running "1.1.1.1" => [ "app-web-123" ]
+    stub_processes "1.1.1.1", { "app-web-123" => 2 }
+    stub_wait "app-web-123", reached: 4
+
+    captures = recorded_captures { run_command("workers", "web", "4") }
+
+    assert_equal 2, captures.count { |capture| capture.include?("docker top \"$name\"") }, captures.inspect
+  end
+
   test "workers passes its timeout to the wait on the host" do
     stub_running "1.1.1.1" => [ "app-web-123" ]
     stub_processes "1.1.1.1", { "app-web-123" => 2 }
@@ -266,8 +276,18 @@ class CliScaleWorkersTest < CliTestCase
 
     json = JSON.parse(run_command("status", "web", "--json"))["roles"].first
     assert_equal 3, json["hosts"]["1.1.1.1"].first["workers"]
-    assert_equal({ "target" => 3, "recorded" => 3, "computed" => 4, "fit" => nil, "cpus" => 4, "memory_bytes" => nil }, json["workers"]["hosts"]["1.1.1.1"])
+    assert_equal({ "target" => 3, "source" => "recorded", "recorded" => 3, "computed" => 4, "fit" => nil, "cpus" => 4, "memory_bytes" => nil }, json["workers"]["hosts"]["1.1.1.1"])
     assert_equal [ "WEB_CONCURRENCY", 1, 8 ], json["workers"].values_at("env", "min", "max")
+  end
+
+  test "status names a count set by hand in env as such" do
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
+      .with { |*args| args.join(" ").include?("{{.Names}}\\t{{.Status}}") }
+      .returns("app-web-123\tUp 2 hours\n")
+    stub_processes "1.1.1.1", { "app-web-123" => 5 }, recorded: 3
+
+    assert_match "WEB_CONCURRENCY: a deploy boots 5 (set in env, computed 4, 4 CPUs)", run_command("status", "web", config: :with_workers_hand_set)
+    assert_equal "env", JSON.parse(run_command("status", "web", "--json", config: :with_workers_hand_set))["roles"].first["workers"]["hosts"]["1.1.1.1"]["source"]
   end
 
   test "status of a role without workers has no workers in its shape" do

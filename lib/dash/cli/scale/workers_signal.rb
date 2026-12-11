@@ -18,9 +18,9 @@ class Dash::Cli::Scale::WorkersSignal
     @timeout = timeout
   end
 
-  # One Dash::Cli::App::WorkerPlan::Snapshot per host of { host => { container => version } },
-  # after checking that the workers to add fit what each host has free: raises
-  # Dash::Cli::BootError before anything is signalled, unless `boot/memory_check: warn`.
+  # Checks that the workers to add fit what each host of { host => { container => version } }
+  # has free: raises Dash::Cli::BootError before anything is signalled or any hook runs,
+  # unless `boot/memory_check: warn`.
   def preflight!(containers_by_host)
     snapshots = {}
     mutex = Mutex.new
@@ -35,18 +35,16 @@ class Dash::Cli::Scale::WorkersSignal
       plan = Dash::Cli::App::WorkerPlan.new(role, host, replicas: containers.size, stats: snapshots[host].stats)
       plan.check_growth!(added(containers.keys, snapshots[host].counts)).each { |warning| cli.report warning, :yellow }
     end
-
-    snapshots
   end
 
-  # The hosts that did not reach the count, out of the containers and the preflight's snapshots.
-  def run(containers_by_host, snapshots)
+  # The hosts that did not reach the count, out of { host => { container => version } }.
+  def run(containers_by_host)
     unanswered = []
     mutex = Mutex.new
     signal = self
 
     cli.on_hosts(containers_by_host.keys) do |host|
-      reached = signal.on_host(self, host.to_s, containers_by_host.fetch(host.to_s).keys, snapshots.fetch(host.to_s).counts)
+      reached = signal.on_host(self, host.to_s, containers_by_host.fetch(host.to_s).keys)
       mutex.synchronize { unanswered << host.to_s } unless reached
     end
 
@@ -54,9 +52,11 @@ class Dash::Cli::Scale::WorkersSignal
   end
 
   # Whether every listed container on the host now runs `count` workers; one that does
-  # records it on the host.
-  def on_host(sshkit, host, containers, live)
+  # records it on the host. The live count is read again here, after the pre-hook, so the
+  # signals go by what runs right now.
+  def on_host(sshkit, host, containers)
     app = DASH.app(role: role, host: host)
+    live = Dash::Commands::App.worker_counts(sshkit.capture_with_info(*app.worker_processes), pattern: role.workers.process_pattern)
 
     containers.all? { |container| change(sshkit, app, host, container, live[container].to_i) }.tap do |reached|
       sshkit.execute(*app.write_workers_record(count)) if reached

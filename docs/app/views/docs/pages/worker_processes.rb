@@ -122,6 +122,13 @@ class Views::Docs::Pages::WorkerProcesses < DocsUI::Page
         what they run until then. A role whose `env` sets the variable by hand is
         refused: that value would win at the next re-boot.
 
+        A signal changes the running server, not the container's env, so a
+        container that restarts on its own (a crash under the restart policy, a
+        Docker or host restart) comes back with the count it booted with, until
+        the next deploy. The record is per host: a host that joins later, or a
+        pool member started after the change, boots its computed count, and one
+        that was down when you ran `auto` keeps its record.
+
         Puma, Unicorn and Pitchfork all answer TTIN and TTOU. When PID 1 is a
         supervisor such as Thruster or tini, which does not pass them on, set
         `master: child`: dash then signals the oldest child of PID 1, found

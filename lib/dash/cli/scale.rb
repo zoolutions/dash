@@ -47,11 +47,11 @@ class Dash::Cli::Scale < Dash::Cli::Base
 
       containers = running.to_h { |host, replicas| [ host, replicas.to_h { |replica, version| [ role.replica_name(replica, version), version ] } ] }
       signal = Dash::Cli::Scale::WorkersSignal.new(self, role, count: count, timeout: options[:timeout]) if role.workers.signals?
-      snapshots = signal&.preflight!(containers)
+      signal&.preflight!(containers)
 
       run_hook "pre-scale-workers", role: role.name, hosts: running.keys.join(","), workers: count.to_s
 
-      reboot = signal ? signal.run(containers, snapshots) : running.keys
+      reboot = signal ? signal.run(containers) : running.keys
 
       if reboot.any?
         say "Re-booting #{role} on #{reboot.join(", ")}: #{signal ? "it did not answer its signals" : "signals: false"}", :yellow
@@ -344,7 +344,7 @@ class Dash::Cli::Scale < Dash::Cli::Base
     def print_workers(workers)
       workers[:hosts].each do |host, plan|
         facts = [ ("#{plan[:cpus]} CPUs" if plan[:cpus]), ("fit #{plan[:fit]}" if plan[:fit]) ].compact.join(", ")
-        source = plan[:recorded] ? "set by dash scale workers, computed #{plan[:computed]}" : "computed #{plan[:computed]}"
+        source = [ (Dash::Cli::App::WorkerPlan::SOURCES[plan[:source]] unless plan[:source] == "computed"), "computed #{plan[:computed]}" ].compact.join(", ")
         say format("  %-20s %s", host, "#{workers[:env]}: a deploy boots #{plan[:target] || "?"} (#{source}#{", #{facts}" if facts.present?})")
       end
     end

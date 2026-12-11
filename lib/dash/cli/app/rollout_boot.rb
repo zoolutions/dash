@@ -51,10 +51,10 @@ class Dash::Cli::App::RolloutBoot
       execute *app.rollout_deploy(targets: endpoints)
     end
 
-    # The rollout target runs next to the live version, so it gets the live worker count
-    # and has to fit beside it.
+    # The rollout target runs next to the live version: it is sized like a deploy of the
+    # role, whose fit already counts old and new side by side, and has to fit beside it.
     def plan_workers
-      @workers = Dash::Cli::App::WorkerPlan.capture(sshkit, role, host, replicas: replicas.size * 2, new_replicas: replicas.size)
+      @workers = Dash::Cli::App::WorkerPlan.capture(sshkit, role, host, replicas: replicas.size, new_replicas: replicas.size)
       info "Booting the #{role} rollout target on #{host} with #{@workers}"
       @workers.check_memory!.each { |warning| warn warning }
     end

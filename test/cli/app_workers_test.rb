@@ -114,6 +114,25 @@ class CliAppWorkersTest < CliTestCase
     Thread.report_on_exception = true
   end
 
+  test "a second memory reading that comes back empty keeps the first plan's count" do
+    meminfo = "MemTotal: #{8 * GIB_KB} kB\nMemAvailable: #{6 * GIB_KB} kB"
+    state = [ "", "", "", "", "", "0.1 0.1 0.1 1/1 1", "2", meminfo, "", "", "1.0 1.0" ].join("\n#{SEPARATOR}\n")
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info).with { |*args| args.join(" ").include?(SEPARATOR) }.returns(state)
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
+      .with { |*args| args.join(" ").start_with?("cat .dash/apps/app/workers/jobs") }.returns("")
+
+    run_command("boot", config: :with_workers_shared_host).tap do |output|
+      assert_match "Could not read the memory of 1.1.1.1 again, so jobs's workers were checked against the first reading only", output
+      assert_match '--env JOB_CONCURRENCY="2"', output
+    end
+  end
+
+  test "a host whose CPUs cannot be read boots min workers, and says so" do
+    stub_web_boot_state running: false, cpus: nil, total_gib: 16
+
+    assert_match "Could not read the CPUs of 1.1.1.1, so web boots its min of 1 worker", run_command("boot")
+  end
+
   test "boot/memory_check: warn boots anyway and says why" do
     stub_web_boot_state running: true, workers: 1, recorded: 1, cpus: 2, total_gib: 4, available_gib: 1
 
@@ -165,6 +184,20 @@ class CliAppWorkersTest < CliTestCase
     stdouted { Dash::Cli::App.start([ "rollout", "deploy", "-c", "test/fixtures/deploy_with_workers.yml", "--hosts", "1.1.1.1" ]) }.tap do |output|
       assert_match "Booting the web rollout target on 1.1.1.1 with 2 workers in WEB_CONCURRENCY (set by dash scale workers;", output
       assert_match '--env WEB_CONCURRENCY="2"', output
+    end
+  end
+
+  test "a rollout target without a recorded count is sized like a deploy of the role" do
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
+      .with { |*args| args.join(" ").include?("-latest$'") && args.last == { raise_on_non_zero_exit: false } }
+      .returns("")
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
+      .with { |*args| args.join(" ").include?("docker top \"$name\"") }
+      .returns("\n#{SEPARATOR}\n#{MARKER} app-web-123\nPID COMMAND\n1 puma\n2 puma: cluster worker 0\n#{SEPARATOR}\n\n#{SEPARATOR}\n8\n#{SEPARATOR}\nMemTotal: #{16 * GIB_KB} kB\nMemAvailable: #{12 * GIB_KB} kB\n#{SEPARATOR}\n\n#{SEPARATOR}\n\n#{SEPARATOR}\n1.0")
+
+    stdouted { Dash::Cli::App.start([ "rollout", "deploy", "-c", "test/fixtures/deploy_with_workers.yml", "--hosts", "1.1.1.1" ]) }.tap do |output|
+      # The old and new containers side by side are the overlap fit already counts.
+      assert_match "with 6 workers in WEB_CONCURRENCY (computed; 8 CPUs, 16.0 GiB, fit 6)", output
     end
   end
 
