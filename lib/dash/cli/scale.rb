@@ -39,15 +39,16 @@ class Dash::Cli::Scale < Dash::Cli::Base
     count = Integer(count, 10)
     ensure_workers_within_bounds(role, count)
     ensure_workers_not_hand_set(role)
+    raise ArgumentError, "--timeout must be 0 or more seconds, not #{options[:timeout]}" if options[:timeout].negative?
 
     modify(lock: true) do
       hosts = in_scope(role.hosts)
-      running = running_replicas(role).slice(*hosts).reject { |_host, replicas| replicas.empty? }
+      running = running_replicas(role, hosts: hosts).reject { |_host, replicas| replicas.empty? }
       raise Dash::Cli::BootError, "Nothing of #{role} runs on #{hosts.join(", ")} to change, deploy it first" if running.empty?
 
       containers = running.to_h { |host, replicas| [ host, replicas.to_h { |replica, version| [ role.replica_name(replica, version), version ] } ] }
+      Dash::Cli::Scale::WorkersPreflight.new(self, role, count: count).run!(containers)
       signal = Dash::Cli::Scale::WorkersSignal.new(self, role, count: count, timeout: options[:timeout]) if role.workers.signals?
-      signal&.preflight!(containers)
 
       run_hook "pre-scale-workers", role: role.name, hosts: running.keys.join(","), workers: count.to_s
 
@@ -184,6 +185,7 @@ class Dash::Cli::Scale < Dash::Cli::Base
     # each host from its CPUs and memory again. The running containers keep what they run.
     def forget_workers(role)
       ensure_workers(role)
+      ensure_workers_not_hand_set(role)
 
       modify(lock: true) do
         hosts = in_scope(role.hosts)
@@ -274,18 +276,20 @@ class Dash::Cli::Scale < Dash::Cli::Base
 
     # { host => { replica => version } } for every running container of the role, one
     # `docker ps` per host. Hosts run in parallel threads, so the hash is guarded.
-    def running_replicas(role)
+    # Only `hosts` are asked (all the role's by default), so a host out of scope that does
+    # not answer cannot block a scoped change.
+    def running_replicas(role, hosts: role.hosts)
       running = {}
       mutex = Mutex.new
 
-      on(role.hosts) do |host|
+      on(hosts) do |host|
         names = capture_with_info(*DASH.app(role: role, host: host).active_containers).lines.map(&:strip)
         replicas = names.filter_map { |name| [ role.replica_from_name(name), role.version_from_name(name) ] if role.replica_from_name(name) }.reverse.to_h
 
         mutex.synchronize { running[host.to_s] = replicas }
       end
 
-      role.hosts.to_h { |host| [ host, running.fetch(host, {}) ] }
+      hosts.to_h { |host| [ host, running.fetch(host, {}) ] }
     end
 
     # New replicas boot at the version their host already runs. Hosts are grouped by that

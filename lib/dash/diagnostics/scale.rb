@@ -47,8 +47,8 @@ class Dash::Diagnostics::Scale < Dash::Diagnostics::Base
       return { replicas: replicas } unless role.workers
 
       snapshot = Dash::Cli::App::WorkerPlan.snapshot(backend, role, host)
-      replicas.each { |replica| replica[:workers] = snapshot.counts[role.replica_name(replica[:replica], replica[:version])].to_i.nonzero? }
-      plan = Dash::Cli::App::WorkerPlan.new(role, host, replicas: [ replicas.size, role.replicas.min ].max, recorded: snapshot.recorded, stats: snapshot.stats)
+      replicas.each { |replica| replica[:workers] = snapshot.counts&.[](role.replica_name(replica[:replica], replica[:version])) }
+      plan = Dash::Cli::App::WorkerPlan.new(role, host, replicas: role.replicas.clamp(replicas.size), recorded: snapshot.recorded, stats: snapshot.stats)
 
       { replicas: replicas, workers: { target: plan.count, source: plan.source, recorded: plan.recorded, computed: plan.computed, fit: plan.fit, cpus: plan.cpus, memory_bytes: plan.mem_total } }
     end

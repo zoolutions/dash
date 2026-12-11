@@ -27,14 +27,21 @@ class Dash::Commands::App < Dash::Commands::Base
   end
 
   # { container name => processes matching `pattern` } out of a #worker_processes
-  # capture. Counted here rather than with `grep -c`, which exits 1 on no match.
+  # capture, or nil when the running containers could not be listed at all. Counted here
+  # rather than with `grep -c`, which exits 1 on no match. Each list's first line is
+  # `docker top`'s header, never a process.
   def self.worker_counts(output, pattern:)
-    current = nil
+    return if output.to_s.lines.any? { |line| line.strip == ACTIVE_CONTAINERS_UNREADABLE }
+
+    current = header = nil
 
     output.to_s.lines.each_with_object({}) do |line, counts|
       if line.start_with?("#{WORKER_CONTAINER_MARKER} ")
         current = line.delete_prefix("#{WORKER_CONTAINER_MARKER} ").strip
         counts[current] = 0
+        header = true
+      elsif header
+        header = false
       elsif current && line.include?(pattern)
         counts[current] += 1
       end
@@ -148,11 +155,14 @@ class Dash::Commands::App < Dash::Commands::Base
   # Every running container of the role, each name followed by its `docker top` process
   # list - what Commands::App.worker_counts counts the live workers in. `docker top` needs
   # a PID column, so `args` alone is refused. A container that cannot be listed (one
-  # restarting) is a name with no processes, never a failed command.
+  # restarting) is a name with no processes, never a failed command; a `docker ps` that
+  # fails prints ACTIVE_CONTAINERS_UNREADABLE, never an empty list.
   def worker_processes
     pipe \
-      active_containers,
-      [ :while, :read, "name;", :do, :echo, "\"#{WORKER_CONTAINER_MARKER} $name\";", :docker, :top, "\"$name\"", "-o", "pid,args", "||", "true;", :done ]
+      [ "{", *active_containers, "||", :echo, ACTIVE_CONTAINERS_UNREADABLE, ";", "}" ],
+      [ :while, :read, "name;", :do,
+        :if, :"[", "\"$name\"", "=", ACTIVE_CONTAINERS_UNREADABLE, "];", :then, :echo, "\"$name\";",
+        :else, :echo, "\"#{WORKER_CONTAINER_MARKER} $name\";", :docker, :top, "\"$name\"", "-o", "pid,args", "||", "true;", "fi;", :done ]
   end
 
   # Where `dash scale workers` leaves the count it set on this host, so the next deploy

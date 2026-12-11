@@ -53,10 +53,58 @@ class CliScaleWorkersTest < CliTestCase
     stub_running "1.1.1.1" => [ "app-web-123" ]
     stub_processes "1.1.1.1", { "app-web-123" => 2 }
     stub_wait "app-web-123", reached: 4
+    events = []
+    Dash::Cli::Scale.any_instance.stubs(:run_hook).with { |hook, **| events << hook; true }
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
+      .with { |*args| events << :count if args.join(" ").include?("docker top \"$name\""); false }
 
-    captures = recorded_captures { run_command("workers", "web", "4") }
+    run_command("workers", "web", "4")
 
-    assert_equal 2, captures.count { |capture| capture.include?("docker top \"$name\"") }, captures.inspect
+    assert_equal [ :count, "pre-scale-workers", :count, "post-scale-workers" ], events.grep_v(/connect/), events.inspect
+  end
+
+  test "workers asks only the hosts in scope what runs" do
+    stub_running "1.1.1.1" => [ "app-web-123" ]
+    stub_processes "1.1.1.1", { "app-web-123" => 3 }
+
+    round_trips = recorded_commands_and_captures do
+      stdouted { Dash::Cli::Scale.start([ "workers", "web", "3", "-c", "test/fixtures/deploy_with_workers_two_hosts.yml", "--hosts", "1.1.1.1" ]) }
+    end
+
+    assert_empty round_trips.select { |host, _| host == "1.1.1.4" }, round_trips.inspect
+  end
+
+  test "a host whose containers cannot be listed refuses before any hook" do
+    stub_running "1.1.1.1" => [ "app-web-123" ]
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
+      .with { |*args| args.join(" ").include?("docker top \"$name\"") }
+      .returns([ "", "--unreadable--", "0.1 0.1 0.1 1/1 1", "4", "", "", "", "1.0 1.0" ].join("\n#{SEPARATOR}\n"))
+    Dash::Cli::Scale.any_instance.stubs(:run_hook)
+    Dash::Cli::Scale.any_instance.expects(:run_hook).with { |hook, **| hook == "pre-scale-workers" }.never
+
+    error = assert_raises(Dash::Cli::BootError) { run_command("workers", "web", "3") }
+    assert_equal "Could not list the containers of web on 1.1.1.1, so their workers cannot be counted", error.message
+  end
+
+  test "signals: false checks the re-booted containers fit before any hook" do
+    stub_running "1.1.1.2" => [ "app-jobs-abc" ]
+    Dash::Configuration::Role::Workers.any_instance.stubs(:memory).returns(900 * 1024**2)
+    stub_processes "1.1.1.2", { "app-jobs-abc" => 2 }, pattern: "job worker", total_gib: 4, available_gib: 1
+    Dash::Cli::Scale.any_instance.stubs(:run_hook)
+    Dash::Cli::Scale.any_instance.expects(:run_hook).with { |hook, **| hook == "pre-scale-workers" }.never
+
+    error = assert_raises(Dash::Cli::BootError) { run_command("workers", "jobs", "2") }
+    assert_match "jobs on 1.1.1.2 needs 1.8 GiB for 1 container of 2 workers", error.message
+  end
+
+  test "workers refuses a negative timeout" do
+    error = assert_raises(ArgumentError) { run_command("workers", "web", "3", "--timeout", "-1") }
+    assert_equal "--timeout must be 0 or more seconds, not -1", error.message
+  end
+
+  test "workers auto refuses a role whose env sets the variable by hand" do
+    error = assert_raises(ArgumentError) { run_command("workers", "web", "auto", config: :with_workers_hand_set) }
+    assert_match "WEB_CONCURRENCY is set in the env of web on 1.1.1.1", error.message
   end
 
   test "workers passes its timeout to the wait on the host" do
@@ -152,6 +200,8 @@ class CliScaleWorkersTest < CliTestCase
     run_command("workers", "web", "3").tap do |output|
       assert_match '--env WEB_CONCURRENCY="3"', output
       assert_match "echo 3 > .dash/apps/app/workers/web", output
+      # Recorded once the new container is up, before the old one stops.
+      assert_operator output.index("echo 3 > .dash/apps/app/workers/web"), :<, output.index("docker stop"), output
     end
   end
 
@@ -288,6 +338,18 @@ class CliScaleWorkersTest < CliTestCase
 
     assert_match "WEB_CONCURRENCY: a deploy boots 5 (set in env, computed 4, 4 CPUs)", run_command("status", "web", config: :with_workers_hand_set)
     assert_equal "env", JSON.parse(run_command("status", "web", "--json", config: :with_workers_hand_set))["roles"].first["workers"]["hosts"]["1.1.1.1"]["source"]
+  end
+
+  test "status keeps a counted zero apart from an unknown count, and sizes the host by the role's bounds" do
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
+      .with { |*args| args.join(" ").include?("{{.Names}}\\t{{.Status}}") }
+      .returns("app-web-123\tUp 2 hours\napp-web.2-123\tUp 2 hours\n")
+    stub_processes "1.1.1.1", { "app-web-123" => 0 }, total_gib: 16
+
+    json = JSON.parse(run_command("status", "web", "--json"))["roles"].first
+    assert_equal [ 0, nil ], json["hosts"]["1.1.1.1"].map { |replica| replica["workers"] }
+    # web runs one replica at most, so the surplus container does not halve its fit.
+    assert_equal 4, json["workers"]["hosts"]["1.1.1.1"]["target"]
   end
 
   test "status of a role without workers has no workers in its shape" do

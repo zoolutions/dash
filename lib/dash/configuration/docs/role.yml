@@ -103,14 +103,16 @@ servers:
     #
     # How many worker processes each container forks: the cluster workers of Puma, Unicorn
     # or Pitchfork, which the app server reads from one env var. Without this key that var
-    # is whatever `env` says, the same on every host. With it, dash computes the count per
+    # is whatever `env` says, per-host tags included. With it, dash computes the count per
     # host and sets it with `--env` on `docker run`:
     #
     #   count = clamp(min(floor(cpus * per_cpu), fit), min, max)
     #
     # where `fit` is the largest count whose memory fits the host: `replicas` containers of
     # `base_memory + count * memory` each, twice over while old and new containers overlap
-    # during a deploy, inside `MemTotal` less `headroom`. Without `memory` only the CPUs count.
+    # during a deploy, inside `MemTotal` less `headroom`. `overlap: false` drops the doubling,
+    # for a role whose deploys never run old and new side by side. Without `memory` only
+    # the CPUs count.
     #
     # `fit` assumes the role has the host's memory to itself: give roles that share a host
     # a `headroom` that leaves room for each other.
@@ -132,8 +134,9 @@ servers:
     # need (without the overlap, which `MemAvailable` already holds) does not fit in it less
     # the headroom, the host fails before `docker run`; `boot/memory_check: warn` lowers
     # that to a warning. A role that boots after the primary on a host it shares reads it
-    # again once the primary is up. A `WEB_CONCURRENCY` (or `env`) set by hand in `env` wins
-    # over the computed count, with a warning, and `dash scale workers` refuses the role.
+    # again once the primary is up. The variable `workers/env` names (`WEB_CONCURRENCY` by
+    # default), when the role's `env` sets it by hand, wins over the computed count, with a
+    # warning, and `dash scale workers` refuses the role.
     workers:
       env: WEB_CONCURRENCY
       per_cpu: 1

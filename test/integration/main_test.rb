@@ -106,8 +106,9 @@ class MainTest < IntegrationTest
     container = "app_with_roles-workers-workers-#{version}"
 
     output = kamal :deploy, "-d", "workers", capture: true
-    assert_match(/Booting workers on vm3 with \d+ workers? in WEB_CONCURRENCY \(computed; \d+ CPUs?, /, output)
-    assert_operator live_workers(:vm3, container), :>=, 1
+    computed = output[/Booting workers on vm3 with (\d+) workers? in WEB_CONCURRENCY \(computed; \d+ CPUs?, /, 1]
+    assert computed, output
+    assert_equal Integer(computed), wait_for_live_workers(:vm3, container, Integer(computed))
 
     kamal :scale, :workers, :workers, "3", "-d", "workers"
     assert_equal 3, live_workers(:vm3, container)
@@ -120,7 +121,7 @@ class MainTest < IntegrationTest
 
     output = kamal :redeploy, "-d", "workers", capture: true
     assert_match "Booting workers on vm3 with 1 worker in WEB_CONCURRENCY (set by dash scale workers;", output
-    assert_equal 1, live_workers(:vm3, "app_with_roles-workers-workers-#{second_version}")
+    assert_equal 1, wait_for_live_workers(:vm3, "app_with_roles-workers-workers-#{second_version}", 1)
   end
 
   test "app with replicas" do
@@ -426,6 +427,17 @@ class MainTest < IntegrationTest
     # The workers `docker top` shows in a container, counted the way dash counts them.
     def live_workers(host, container)
       vm_exec(host, "docker top #{container} -o pid,args", capture: true).lines.count { |line| line.include?("cluster-worker") }
+    end
+
+    # The server forks its workers after the container is running, so a count read right
+    # after a boot waits for them (up to 10 seconds) and returns what it saw last.
+    def wait_for_live_workers(host, container, expected)
+      deadline = Time.now + 10
+      loop do
+        count = live_workers(host, container)
+        return count if count == expected || Time.now > deadline
+        sleep 0.5
+      end
     end
 
     def assert_hook_output(output)

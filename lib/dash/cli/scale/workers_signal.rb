@@ -18,25 +18,6 @@ class Dash::Cli::Scale::WorkersSignal
     @timeout = timeout
   end
 
-  # Checks that the workers to add fit what each host of { host => { container => version } }
-  # has free: raises Dash::Cli::BootError before anything is signalled or any hook runs,
-  # unless `boot/memory_check: warn`.
-  def preflight!(containers_by_host)
-    snapshots = {}
-    mutex = Mutex.new
-    role = self.role
-
-    cli.on_hosts(containers_by_host.keys) do |host|
-      snapshot = Dash::Cli::App::WorkerPlan.snapshot(self, role, host)
-      mutex.synchronize { snapshots[host.to_s] = snapshot }
-    end
-
-    containers_by_host.each do |host, containers|
-      plan = Dash::Cli::App::WorkerPlan.new(role, host, replicas: containers.size, stats: snapshots[host].stats)
-      plan.check_growth!(added(containers.keys, snapshots[host].counts)).each { |warning| cli.report warning, :yellow }
-    end
-  end
-
   # The hosts that did not reach the count, out of { host => { container => version } }.
   def run(containers_by_host)
     unanswered = []
@@ -57,6 +38,7 @@ class Dash::Cli::Scale::WorkersSignal
   def on_host(sshkit, host, containers)
     app = DASH.app(role: role, host: host)
     live = Dash::Commands::App.worker_counts(sshkit.capture_with_info(*app.worker_processes), pattern: role.workers.process_pattern)
+    raise Dash::Cli::BootError, "Could not list the containers of #{role} on #{host}, so their workers cannot be counted" if live.nil?
 
     containers.all? { |container| change(sshkit, app, host, container, live[container].to_i) }.tap do |reached|
       sshkit.execute(*app.write_workers_record(count)) if reached
@@ -64,12 +46,6 @@ class Dash::Cli::Scale::WorkersSignal
   end
 
   private
-    # The workers the signals add on a host: an uncountable container is re-booted instead,
-    # with its own preflight.
-    def added(containers, live)
-      containers.sum { |container| live[container].to_i.positive? ? [ count - live[container], 0 ].max : 0 }
-    end
-
     def change(sshkit, app, host, container, current)
       if current.zero?
         sshkit.warn "No process of #{container} on #{host} matches \"#{role.workers.process_pattern}\", so its workers cannot be counted"

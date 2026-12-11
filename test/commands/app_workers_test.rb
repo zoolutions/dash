@@ -25,8 +25,9 @@ class CommandsAppWorkersTest < ActiveSupport::TestCase
   test "worker_processes lists every running container's processes under its name" do
     command = new_command.worker_processes.join(" ")
 
-    assert_equal "docker ps --filter label=service=app --filter label=destination= --filter label=role=web --filter status=running --filter status=restarting " \
-      "--format \"{{.Names}}\" | while read name; do echo \"#{Dash::Commands::App::WORKER_CONTAINER_MARKER} $name\"; docker top \"$name\" -o pid,args || true; done", command
+    assert_equal "{ docker ps --filter label=service=app --filter label=destination= --filter label=role=web --filter status=running --filter status=restarting " \
+      "--format \"{{.Names}}\" || echo --unreadable-- ; } | while read name; do if [ \"$name\" = --unreadable-- ]; then echo \"$name\"; " \
+      "else echo \"#{Dash::Commands::App::WORKER_CONTAINER_MARKER} $name\"; docker top \"$name\" -o pid,args || true; fi; done", command
   end
 
   test "workers_record keeps the count dash scale workers set, per service, destination and role" do
@@ -39,7 +40,7 @@ class CommandsAppWorkersTest < ActiveSupport::TestCase
   test "worker_snapshot reads the record, the processes and the host stats in one round trip" do
     command = new_command.worker_snapshot.join(" ")
 
-    assert command.start_with?("cat .dash/apps/app/workers/web 2> /dev/null ; echo #{Dash::Commands::App::BOOT_STATE_SEPARATOR} ; docker ps "), command
+    assert command.start_with?("cat .dash/apps/app/workers/web 2> /dev/null ; echo #{Dash::Commands::App::BOOT_STATE_SEPARATOR} ; { docker ps "), command
   end
 
   test "worker_counts counts the processes matching the pattern per container" do
@@ -56,6 +57,17 @@ class CommandsAppWorkersTest < ActiveSupport::TestCase
     OUTPUT
 
     assert_equal({ "app-web-123" => 2, "app-web.2-123" => 0, "app-web.3-123" => 0 }, Dash::Commands::App.worker_counts(output, pattern: "cluster worker"))
+  end
+
+  test "worker_counts never counts docker top's header, whatever the pattern" do
+    output = "#{Dash::Commands::App::WORKER_CONTAINER_MARKER} app-web-123\nPID COMMAND\n18060 COMMAND runner\n"
+
+    assert_equal({ "app-web-123" => 1 }, Dash::Commands::App.worker_counts(output, pattern: "COMMAND"))
+  end
+
+  test "worker_counts is nil when the running containers could not be listed" do
+    assert_nil Dash::Commands::App.worker_counts("--unreadable--\n", pattern: "cluster worker")
+    assert_equal({}, Dash::Commands::App.worker_counts("", pattern: "cluster worker"))
   end
 
   test "signal_master sends the signal to PID 1 with docker kill" do

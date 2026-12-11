@@ -10,10 +10,12 @@ class Dash::Cli::App::Boot
   delegate :assets?, :running_proxy?, to: :role
 
   # `workers` is a worker count to boot with instead of the recorded or computed one - how
-  # `dash scale workers` re-boots a host whose app server does not answer its signals.
-  def initialize(host, role, sshkit, version, barrier, cli, workers: nil)
+  # `dash scale workers` re-boots a host whose app server does not answer its signals - and
+  # `record` keeps it on the host once the new containers are up, before the old ones stop.
+  def initialize(host, role, sshkit, version, barrier, cli, workers: nil, record: false)
     @host = host
     @requested_workers = workers
+    @record_workers = record
     @role = role
     @version = version
     @barrier = barrier
@@ -46,6 +48,7 @@ class Dash::Cli::App::Boot
       end
 
       release_barrier if gatekeeper?
+      execute *app.write_workers_record(workers.count) if @record_workers && workers&.env_count
 
       stop_old_versions(old_versions)
     end

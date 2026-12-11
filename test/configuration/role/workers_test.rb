@@ -172,6 +172,7 @@ class ConfigurationRoleWorkersTest < ActiveSupport::TestCase
       { "headroom" => "100%" } => "servers/web/workers/headroom: must be from 0% to under 100%",
       { "per_cpu" => 0 } => "servers/web/workers/per_cpu: must be more than 0",
       { "per_cpu" => "two" } => "servers/web/workers/per_cpu: must be more than 0",
+      { "per_cpu" => Float::INFINITY } => "servers/web/workers/per_cpu: must be more than 0",
       { "min" => 0 } => "servers/web/workers/min: must be at least 1",
       { "min" => 3, "max" => 2 } => "servers/web/workers: min (3) cannot be greater than max (2)",
       { "env" => "WEB CONCURRENCY" } => "servers/web/workers/env: WEB CONCURRENCY is not an environment variable name",

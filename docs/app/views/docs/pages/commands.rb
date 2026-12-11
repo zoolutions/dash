@@ -78,7 +78,7 @@ class Views::Docs::Pages::Commands < DocsUI::Page
 
   SCALE = [
     [ "set ROLE COUNT", "Run COUNT containers of ROLE across its hosts, within its replicas bounds" ],
-    [ "workers ROLE COUNT", "Run COUNT worker processes in every container of ROLE, with the app server's signals, and keep it for later deploys; auto goes back to the computed count; --timeout, --hosts" ],
+    [ "workers ROLE COUNT", "Run COUNT worker processes in every container of ROLE with the app server's signals, or a re-boot at the running version when signals: false or a container does not answer, and keep COUNT for later deploys; auto forgets it, so the next deploy computes again (running containers keep theirs); --timeout, --hosts" ],
     [ "status [ROLE]", "Show the containers of each role per host, and live and computed workers; --json for a document" ]
   ].freeze
 

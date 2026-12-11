@@ -121,7 +121,7 @@ class Dash::Configuration::Role::Workers
 
     def per_cpu_value
       value = @config.fetch("per_cpu", 1)
-      value.is_a?(Numeric) && value > 0 ? value : error("per_cpu", "must be more than 0")
+      value.is_a?(Numeric) && value.real? && value.finite? && value > 0 ? value : error("per_cpu", "must be more than 0")
     end
 
     def size(key)
