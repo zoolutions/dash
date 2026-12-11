@@ -239,7 +239,8 @@ class Views::Docs::Pages::Commands < DocsUI::Page
         It is shared by every
         destination on those hosts and `--json` does not report it: read
         `dash lock status --server`, and run `dash lock release --server`
-        only when no deploy to any destination on those hosts is running.
+        only when nothing that takes it is running on those hosts: no deploy,
+        proxy command or prune, for any destination.
 
         A cancel that lands inside the acquire itself can leave the lock
         directory without its details. `dash lock status` then reports it
