@@ -157,12 +157,13 @@ class Dash::Commands::App < Dash::Commands::Base
   # a PID column, so `args` alone is refused. A container that cannot be listed (one
   # restarting) is a name with no processes, never a failed command; a `docker ps` that
   # fails prints ACTIVE_CONTAINERS_UNREADABLE, never an empty list.
+  # One `sh -c`, so SSHKit's command map never sees the leading `{`.
   def worker_processes
-    pipe \
+    shell pipe(
       [ "{", *active_containers, "||", :echo, ACTIVE_CONTAINERS_UNREADABLE, ";", "}" ],
       [ :while, :read, "name;", :do,
         :if, :"[", "\"$name\"", "=", ACTIVE_CONTAINERS_UNREADABLE, "];", :then, :echo, "\"$name\";",
-        :else, :echo, "\"#{WORKER_CONTAINER_MARKER} $name\";", :docker, :top, "\"$name\"", "-o", "pid,args", "||", "true;", "fi;", :done ]
+        :else, :echo, "\"#{WORKER_CONTAINER_MARKER} $name\";", :docker, :top, "\"$name\"", "-o", "pid,args", "||", "true;", "fi;", :done ])
   end
 
   # Where `dash scale workers` leaves the count it set on this host, so the next deploy
@@ -206,7 +207,7 @@ class Dash::Commands::App < Dash::Commands::Base
     shell [
       "started=$(date +%s);",
       "while true; do",
-      "n=$(#{docker(:top, container, "-o", "pid,args").join(" ")} | grep -cF -- #{role.workers.process_pattern.shellescape});",
+      "n=$(#{docker(:top, container, "-o", "pid,args").join(" ")} | tail -n +2 | grep -cF -- #{role.workers.process_pattern.shellescape});",
       "if [ \"$n\" -eq #{count.to_i} ]; then echo \"$n\"; exit 0; fi;",
       "if [ \"$(( $(date +%s) - started ))\" -ge #{timeout.to_i} ]; then echo \"$n\"; exit 0; fi;",
       "sleep 1;",

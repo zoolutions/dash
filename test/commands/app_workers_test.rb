@@ -25,9 +25,9 @@ class CommandsAppWorkersTest < ActiveSupport::TestCase
   test "worker_processes lists every running container's processes under its name" do
     command = new_command.worker_processes.join(" ")
 
-    assert_equal "{ docker ps --filter label=service=app --filter label=destination= --filter label=role=web --filter status=running --filter status=restarting " \
+    assert_equal "sh -c '{ docker ps --filter label=service=app --filter label=destination= --filter label=role=web --filter status=running --filter status=restarting " \
       "--format \"{{.Names}}\" || echo --unreadable-- ; } | while read name; do if [ \"$name\" = --unreadable-- ]; then echo \"$name\"; " \
-      "else echo \"#{Dash::Commands::App::WORKER_CONTAINER_MARKER} $name\"; docker top \"$name\" -o pid,args || true; fi; done", command
+      "else echo \"#{Dash::Commands::App::WORKER_CONTAINER_MARKER} $name\"; docker top \"$name\" -o pid,args || true; fi; done'", command
   end
 
   test "workers_record keeps the count dash scale workers set, per service, destination and role" do
@@ -40,7 +40,18 @@ class CommandsAppWorkersTest < ActiveSupport::TestCase
   test "worker_snapshot reads the record, the processes and the host stats in one round trip" do
     command = new_command.worker_snapshot.join(" ")
 
-    assert command.start_with?("cat .dash/apps/app/workers/web 2> /dev/null ; echo #{Dash::Commands::App::BOOT_STATE_SEPARATOR} ; { docker ps "), command
+    assert command.start_with?("cat .dash/apps/app/workers/web 2> /dev/null ; echo #{Dash::Commands::App::BOOT_STATE_SEPARATOR} ; sh -c '{ docker ps "), command
+  end
+
+  test "worker_processes runs as one shell command, whatever SSHKit maps its first word to" do
+    command = SSHKit::Command.new(*new_command.worker_processes).to_command
+
+    assert_match %r{\A(/usr/bin/env )?sh -c '\{ docker ps }, command
+    assert system("sh", "-n", "-c", command), "not valid sh: #{command}"
+  end
+
+  test "wait_for_workers leaves docker top's header out of the count" do
+    assert_match "docker top app-web-123 -o pid,args | tail -n +2 | grep -cF -- ", new_command.wait_for_workers(container: "app-web-123", count: 3, timeout: 30).join(" ")
   end
 
   test "worker_counts counts the processes matching the pattern per container" do
@@ -87,7 +98,7 @@ class CommandsAppWorkersTest < ActiveSupport::TestCase
     command = new_command.wait_for_workers(container: "app-web-123", count: 3, timeout: 30).join(" ")
 
     assert command.start_with?("sh -c '"), command
-    assert_match "docker top app-web-123 -o pid,args | grep -cF -- ", command
+    assert_match "docker top app-web-123 -o pid,args | tail -n +2 | grep -cF -- ", command
     assert_match "grep -cF -- cluster\\ worker);", command
     assert_match "-eq 3 ]", command
     assert_match "-ge 30 ]", command

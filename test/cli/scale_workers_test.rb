@@ -205,6 +205,23 @@ class CliScaleWorkersTest < CliTestCase
     end
   end
 
+  test "a record that cannot be written warns, and the old container still stops" do
+    stub_running "1.1.1.1" => [ "app-web-123" ]
+    stub_processes "1.1.1.1", { "app-web-123" => 0 }
+    stub_web_boot_state
+    SSHKit::Backend::Abstract.any_instance.stubs(:execute).with { |*args| !args.join(" ").include?("workers/web") }
+    SSHKit::Backend::Abstract.any_instance.stubs(:execute)
+      .with { |*args| args.join(" ").include?("echo 3 > .dash/apps/app/workers/web") }
+      .raises(SSHKit::Command::Failed.new("No space left on device"))
+    stopped = []
+    SSHKit::Backend::Abstract.any_instance.stubs(:execute).with { |*args| stopped << args.join(" ") if args.join(" ").include?("docker stop"); false }
+
+    output = run_command("workers", "web", "3")
+
+    assert_match "Could not record 3 workers for web on 1.1.1.1, so the next deploy sizes it afresh: No space left on device", output
+    assert stopped.any?, "the old container was not stopped"
+  end
+
   test "a host that did not reach the count records nothing before its re-boot" do
     stub_running "1.1.1.1" => [ "app-web-123" ]
     stub_processes "1.1.1.1", { "app-web-123" => 2 }

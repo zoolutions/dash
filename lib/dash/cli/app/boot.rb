@@ -48,7 +48,7 @@ class Dash::Cli::App::Boot
       end
 
       release_barrier if gatekeeper?
-      execute *app.write_workers_record(workers.count) if @record_workers && workers&.env_count
+      record_workers if @record_workers && workers&.env_count
 
       stop_old_versions(old_versions)
     end
@@ -72,6 +72,14 @@ class Dash::Cli::App::Boot
     rescue
       close_barrier if gatekeeper?
       raise
+    end
+
+    # A record that cannot be written must not leave old and new containers both running:
+    # the new ones run the count either way, so it warns and the boot carries on.
+    def record_workers
+      execute *app.write_workers_record(workers.count)
+    rescue SSHKit::Command::Failed => e
+      warn "Could not record #{workers.count} workers for #{role} on #{host}, so the next deploy sizes it afresh: #{e.message.strip}"
     end
 
     # A role that waited for the primary checks memory again: on a host the primary shares,
