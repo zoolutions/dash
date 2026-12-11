@@ -3,7 +3,7 @@ class Dash::Configuration::Role
 
   delegate :argumentize, :optionize, to: Dash::Utils
 
-  attr_reader :name, :config, :specialized_env, :specialized_logging, :specialized_proxy, :healthcheck, :replicas, :drain, :scale
+  attr_reader :name, :config, :specialized_env, :specialized_logging, :specialized_proxy, :healthcheck, :replicas, :drain, :scale, :workers
 
   delegate :numbers, to: :replicas, prefix: :replica
   delegate :signal, :wait, to: :drain, prefix: true
@@ -41,6 +41,13 @@ class Dash::Configuration::Role
     @drain = Dash::Configuration::Role::Drain.new \
       drain_config: specializations["drain"],
       context: "servers/#{name}/drain"
+
+    if (workers_config = specializations["workers"])
+      @workers = Dash::Configuration::Role::Workers.new \
+        workers_config: workers_config,
+        cmd: cmd,
+        context: "servers/#{name}/workers"
+    end
 
     if (scale_config = specializations["scale"])
       @scale = Dash::Configuration::Role::Scale.new \
@@ -245,6 +252,19 @@ class Dash::Configuration::Role
   def env(host)
     @envs ||= {}
     @envs[host] ||= [ config.env, specialized_env, *env_tags(host).map(&:env) ].reduce(:merge)
+  end
+
+  # A worker count the role's env sets itself, which wins over the computed one: the value
+  # from `clear`, :secret when a secret sets it (its value is not ours to read), or nil.
+  def hand_set_workers(host)
+    return unless workers
+
+    env = env(host)
+    if env.clear.key?(workers.env)
+      env.clear[workers.env].to_s
+    elsif env.secret_keys.any? { |key| key.split(":", 2).first == workers.env }
+      :secret
+    end
   end
 
   def env_args(host)

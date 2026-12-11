@@ -11,6 +11,17 @@ class ConfigurationBootTest < ActiveSupport::TestCase
     assert_nil config.boot.parallel_roles
   end
 
+  test "memory_check is unset by default, and fail or warn when set" do
+    assert_nil config_with_boot(nil).boot.memory_check
+    assert_equal "warn", config_with_boot("memory_check" => "warn").boot.memory_check
+    assert_equal "fail", config_with_boot("memory_check" => "fail").boot.memory_check
+  end
+
+  test "memory_check refuses anything but fail or warn" do
+    error = assert_raises(Dash::ConfigurationError) { config_with_boot("memory_check" => "ignore") }
+    assert_equal "boot/memory_check must be fail or warn, got ignore", error.message
+  end
+
   test "specific limit group strategy" do
     config = config_with_boot("limit" => 3, "wait" => 2)
 

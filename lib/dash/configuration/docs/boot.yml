@@ -48,3 +48,11 @@ boot:
   # meaning when each host walks its roles in turn — Kamal turns it on for you if you have not set
   # it, and refuses the deploy if you set it to false.
   parallel_roles: true
+
+  # What a deploy does when a role with `workers:` and a `memory` budget does not fit a host.
+  #
+  # Before `docker run` on each host, the deploy reads the host's `MemAvailable` and compares it
+  # with what the new containers need (see dash docs role). `fail` (the default) fails that host
+  # with the numbers in the message, before it starts anything; `warn` prints the same numbers
+  # and boots anyway. Set it on a role's own `boot` to change one role only.
+  memory_check: warn

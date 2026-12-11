@@ -9,6 +9,14 @@ class Dash::Configuration::Boot
     @boot_config = boot_config || config.raw_config.boot || {}
     validate! @boot_config, context: context
     validate_canary!(context || self.class.validation_config_key)
+    validate_memory_check!(context || self.class.validation_config_key)
+  end
+
+  MEMORY_CHECKS = %w[ fail warn ]
+
+  # `fail` or `warn`, or nil when unset - a role's boot then defers to the top-level one.
+  def memory_check
+    boot_config["memory_check"]&.to_s
   end
 
   # The group size to slice `hosts` by. A percentage only means something against the set
@@ -76,6 +84,12 @@ class Dash::Configuration::Boot
   end
 
   private
+    def validate_memory_check!(context)
+      return if memory_check.nil? || MEMORY_CHECKS.include?(memory_check)
+
+      raise Dash::ConfigurationError, "#{context}/memory_check must be fail or warn, got #{memory_check}"
+    end
+
     # The example-driven validator has already checked the type; the range and the
     # top-level-only rule are ours. A role-scoped Boot always carries a context.
     def validate_canary!(context)

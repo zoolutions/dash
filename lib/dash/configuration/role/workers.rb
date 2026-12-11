@@ -1,0 +1,173 @@
+# How many worker processes each container of a role forks: the workers of Puma, Unicorn
+# or Pitchfork, read by the app server from one env var. dash computes the count per host
+# from its CPUs and memory, sets it with `--env` on `docker run`, and changes it at runtime
+# with the app server's own signals (`dash scale workers`).
+#
+# Like replicas, the count in between the bounds is never stored: a deploy reads back what
+# the running containers have (Dash::Cli::App::WorkerPlan).
+class Dash::Configuration::Role::Workers
+  UNITS = { "" => 1, "K" => 1024, "M" => 1024**2, "G" => 1024**3, "T" => 1024**4 }
+  SIZE = /\A(\d+(?:\.\d+)?)\s*([KMGT]?)B?\z/i
+  ENV_NAME = /\A[A-Za-z_][A-Za-z0-9_]*\z/
+  MASTERS = %w[ pid1 child ]
+
+  # A `cmd` starting with one of these runs the app server as a child of PID 1, which is
+  # where its signals have to go.
+  SUPERVISORS = %w[ thrust thruster tini dumb-init foreman overmind ]
+
+  DEFAULT_SIGNALS = { "up" => "TTIN", "down" => "TTOU" }
+
+  attr_reader :env, :per_cpu, :memory, :base_memory, :headroom, :min, :max, :process_pattern, :master, :context
+
+  def initialize(workers_config:, cmd:, context:)
+    @config = workers_config
+    @context = context
+
+    @env = string("env", "WEB_CONCURRENCY")
+    @per_cpu = per_cpu_value
+    @memory = size("memory")
+    @base_memory = size("base_memory") || 0
+    @headroom = headroom_value
+    @overlap = boolean("overlap", true)
+    @min = integer("min", 1)
+    @max = @config.key?("max") ? integer("max", nil) : nil
+    @signals = signals_value
+    @process_pattern = string("process_pattern", "cluster worker")
+    @master = master_value(cmd)
+
+    validate!
+  end
+
+  def overlap?
+    @overlap
+  end
+
+  def signals?
+    !@signals.nil?
+  end
+
+  def signal_up
+    @signals&.fetch("up")
+  end
+
+  def signal_down
+    @signals&.fetch("down")
+  end
+
+  # The count a host gets: its CPUs times per_cpu, no more than its memory fits, within
+  # min and max. Unknown CPUs count as min; no memory budget (or an unknown total) leaves
+  # memory out.
+  def count_for(cpus:, mem_total:, replicas:)
+    by_cpu = cpus ? (cpus * per_cpu).floor : min
+    fitting = mem_total && fit(mem_total: mem_total, replicas: replicas)
+
+    clamp([ by_cpu, fitting ].compact.min)
+  end
+
+  # The largest worker count whose need fits the host's usable memory, or nil without a
+  # memory budget. Never below zero.
+  def fit(mem_total:, replicas:, overlap: overlap?)
+    return unless memory
+
+    per_container = usable(mem_total) / (replicas * (overlap ? 2 : 1))
+    [ ((per_container - base_memory) / memory).floor, 0 ].max
+  end
+
+  # Bytes the role's containers on a host need at `count` workers each.
+  def need(count, replicas:, overlap: overlap?)
+    replicas * (base_memory + count * memory.to_i) * (overlap ? 2 : 1)
+  end
+
+  # Bytes left for the role once the headroom is kept free.
+  def usable(mem_total)
+    mem_total * (1 - headroom)
+  end
+
+  def clamp(count)
+    count.clamp(min, max || Float::INFINITY).to_i
+  end
+
+  def memory?
+    !memory.nil?
+  end
+
+  def to_s
+    bounds = max ? (min == max ? max.to_s : "#{min}–#{max}") : "#{min}+"
+    budget = ", #{@config["memory"]} each" if memory?
+    "workers #{bounds} in #{env}#{budget}"
+  end
+
+  private
+    def validate!
+      error "env", "#{env} is not an environment variable name" unless env.match?(ENV_NAME)
+      error "min", "must be at least 1" unless min >= 1
+      error nil, "min (#{min}) cannot be greater than max (#{max})" if max && min > max
+      error "process_pattern", "must not be empty" if process_pattern.empty?
+    end
+
+    def string(key, default)
+      @config.fetch(key, default).to_s
+    end
+
+    def integer(key, default)
+      value = @config.fetch(key, default)
+      value.is_a?(Integer) ? value : error(key, "should be an integer")
+    end
+
+    def boolean(key, default)
+      value = @config.fetch(key, default)
+      [ true, false ].include?(value) ? value : error(key, "should be a boolean")
+    end
+
+    def per_cpu_value
+      value = @config.fetch("per_cpu", 1)
+      value.is_a?(Numeric) && value > 0 ? value : error("per_cpu", "must be more than 0")
+    end
+
+    def size(key)
+      return unless @config.key?(key)
+
+      value = @config[key]
+      return value if value.is_a?(Integer) && value >= 0
+
+      match = SIZE.match(value.to_s.strip) || error(key, "#{value} is not a size")
+      (match[1].to_f * UNITS.fetch(match[2].upcase)).to_i
+    end
+
+    # "15%", or a number of percent.
+    def headroom_value
+      value = @config.fetch("headroom", "15%")
+      percent = value.is_a?(Numeric) ? value : Float(value.to_s.delete_suffix("%"), exception: false)
+      error "headroom", "must be from 0% to under 100%" unless percent && percent >= 0 && percent < 100
+
+      (percent / 100.0).round(4)
+    end
+
+    def signals_value
+      value = @config.fetch("signals", DEFAULT_SIGNALS)
+      return if value == false
+      error "signals", "should be a hash with up and down, or false" unless value.is_a?(Hash)
+      unknown = value.keys.map(&:to_s) - DEFAULT_SIGNALS.keys
+      error "signals", "unknown #{"key".pluralize(unknown.size)}: #{unknown.join(", ")}" if unknown.any?
+
+      DEFAULT_SIGNALS.merge(value).to_h { |direction, signal| [ direction, signal_name(direction, signal) ] }
+    end
+
+    def signal_name(direction, signal)
+      name = signal.to_s.upcase.delete_prefix("SIG")
+      Dash::Configuration::Role::Drain::SIGNALS.include?(name) ? name : error("signals/#{direction}", "#{signal} is not a signal docker can send")
+    end
+
+    def master_value(cmd)
+      value = @config.fetch("master") { supervised?(cmd) ? "child" : "pid1" }.to_s
+      MASTERS.include?(value) ? value : error("master", "must be pid1 or child")
+    end
+
+    def supervised?(cmd)
+      SUPERVISORS.include?(File.basename(cmd.to_s.split.first.to_s))
+    end
+
+    def error(key, message)
+      raise Dash::ConfigurationError, "#{[ context, key ].compact.join("/")}: #{message}"
+    end
+end

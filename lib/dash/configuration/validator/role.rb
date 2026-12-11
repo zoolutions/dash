@@ -36,6 +36,12 @@ class Dash::Configuration::Validator::Role < Dash::Configuration::Validator
         when Hash then false
         else error "should be an integer, or a hash with min and max"
         end
+      when "workers"
+        # Sizes ("900M"), a percentage, a numeric per_cpu and `signals: false` are more
+        # than the example can type: Dash::Configuration::Role::Workers validates the values.
+        validate_type! value, Hash
+        check_unknown_keys! value, example["workers"]
+        true
       when *SCALE_RULES
         return false unless context.end_with?("scale/#{key}")
 
