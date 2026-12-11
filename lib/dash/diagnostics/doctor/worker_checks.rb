@@ -39,8 +39,10 @@ class Dash::Diagnostics::Doctor::WorkerChecks
 
     def host_result(role, sshkit, host)
       snapshot = Dash::Cli::App::WorkerPlan.snapshot(sshkit, role, host)
-      plan = Dash::Cli::App::WorkerPlan.new(role, host, replicas: role.replicas.clamp(snapshot.counts.to_h.size), recorded: snapshot.recorded, stats: snapshot.stats)
       target = "#{role} #{host}"
+      return result(target, :warn, "could not list the containers of #{role} on #{host}, so their workers cannot be counted") if snapshot.counts.nil?
+
+      plan = Dash::Cli::App::WorkerPlan.new(role, host, replicas: role.replicas.clamp(snapshot.counts.size), recorded: snapshot.recorded, stats: snapshot.stats)
 
       if plan.memory_unreadable?
         result target, :warn, "could not read the memory of #{host}: #{plan}"

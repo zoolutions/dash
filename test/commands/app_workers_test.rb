@@ -47,7 +47,10 @@ class CommandsAppWorkersTest < ActiveSupport::TestCase
     command = SSHKit::Command.new(*new_command.worker_processes).to_command
 
     assert_match %r{\A(/usr/bin/env )?sh -c '\{ docker ps }, command
-    assert system("sh", "-n", "-c", command), "not valid sh: #{command}"
+    *env, shell, flag, script = Shellwords.split(command)
+    assert_equal [ "sh", "-c" ], [ shell, flag ], command
+    assert_includes [ [], [ "/usr/bin/env" ] ], env
+    assert system("sh", "-n", "-c", script), "not valid sh: #{script}"
   end
 
   test "wait_for_workers leaves docker top's header out of the count" do

@@ -46,6 +46,14 @@ class DiagnosticsDoctorWorkerChecksTest < DiagnosticsTestCase
     assert_match "could not read the CPUs of 1.1.1.1, so a deploy boots web's min: 1 worker in WEB_CONCURRENCY (computed;", message
   end
 
+  test "warns where the containers cannot be listed, rather than planning for none running" do
+    stub_snapshot "1.1.1.1", workers: 0, cpus: 8, total_gib: 16, processes: Dash::Commands::App::ACTIVE_CONTAINERS_UNREADABLE
+    stub_snapshot "1.1.1.2", workers: 0, cpus: 4, total_gib: nil
+
+    assert_equal [ :warn, "could not list the containers of web on 1.1.1.1, so their workers cannot be counted" ],
+      results.to_h { |target, *rest| [ target, rest ] }.fetch("web 1.1.1.1")
+  end
+
   test "a host that cannot be read warns, never crashes the doctor" do
     SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info).raises(Errno::ECONNREFUSED)
 
@@ -68,8 +76,8 @@ class DiagnosticsDoctorWorkerChecksTest < DiagnosticsTestCase
       Dash::Diagnostics::Doctor::WorkerChecks.new.run.map { |result| [ result.target, result.status, result.detail ] }
     end
 
-    def stub_snapshot(host, workers:, cpus:, total_gib:, available_gib: total_gib, recorded: workers.nonzero?)
-      processes = workers.zero? ? "" : "#{MARKER} app-web-123\nPID COMMAND\n1 puma\n#{(1..workers).map { |n| "#{n + 1} cluster worker #{n}" }.join("\n")}"
+    def stub_snapshot(host, workers:, cpus:, total_gib:, available_gib: total_gib, recorded: workers.nonzero?, processes: nil)
+      processes ||= workers.zero? ? "" : "#{MARKER} app-web-123\nPID COMMAND\n1 puma\n#{(1..workers).map { |n| "#{n + 1} cluster worker #{n}" }.join("\n")}"
       meminfo = total_gib ? "MemTotal: #{total_gib * GIB_KB} kB\nMemAvailable: #{available_gib * GIB_KB} kB" : ""
 
       stub_capture host, "docker top \"$name\"", [ recorded.to_s, processes, "0.1 0.1 0.1 1/1 1", cpus.to_s, meminfo, "", "", "1.0" ].join("\n#{SEPARATOR}\n")

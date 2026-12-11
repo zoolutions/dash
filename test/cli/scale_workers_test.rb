@@ -213,12 +213,13 @@ class CliScaleWorkersTest < CliTestCase
     SSHKit::Backend::Abstract.any_instance.stubs(:execute)
       .with { |*args| args.join(" ").include?("echo 3 > .dash/apps/app/workers/web") }
       .raises(SSHKit::Command::Failed.new("No space left on device"))
+    SSHKit::Backend::Abstract.any_instance.expects(:execute).with(:rm, "-f", ".dash/apps/app/workers/web")
     stopped = []
     SSHKit::Backend::Abstract.any_instance.stubs(:execute).with { |*args| stopped << args.join(" ") if args.join(" ").include?("docker stop"); false }
 
     output = run_command("workers", "web", "3")
 
-    assert_match "Could not record 3 workers for web on 1.1.1.1, so the next deploy sizes it afresh: No space left on device", output
+    assert_match "Could not record 3 workers for web on 1.1.1.1 (No space left on device), so the next deploy sizes it afresh", output
     assert stopped.any?, "the old container was not stopped"
   end
 
@@ -230,13 +231,27 @@ class CliScaleWorkersTest < CliTestCase
     SSHKit::Backend::Abstract.any_instance.stubs(:execute)
       .with { |*args| args.join(" ").include?("echo 4 > .dash/apps/app/workers/web") }
       .raises(SSHKit::Command::Failed.new("No space left on device"))
+    SSHKit::Backend::Abstract.any_instance.expects(:execute).with(:rm, "-f", ".dash/apps/app/workers/web")
     Dash::Cli::Scale.any_instance.stubs(:run_hook)
     Dash::Cli::Scale.any_instance.expects(:run_hook).with("post-scale-workers", role: "web", hosts: "1.1.1.1", workers: "4")
 
     output = run_command("workers", "web", "4")
 
-    assert_match "Could not record 4 workers for web on 1.1.1.1, so the next deploy sizes it afresh: No space left on device", output
+    assert_match "Could not record 4 workers for web on 1.1.1.1 (No space left on device), so the next deploy sizes it afresh", output
     assert_no_match "docker run --detach", output
+  end
+
+  test "a record that can be neither written nor removed says the earlier one stays" do
+    stub_running "1.1.1.1" => [ "app-web-123" ]
+    stub_processes "1.1.1.1", { "app-web-123" => 2 }, recorded: 2
+    stub_wait "app-web-123", reached: 4
+    SSHKit::Backend::Abstract.any_instance.stubs(:execute).with { |*args| !args.join(" ").include?("workers/web") }
+    SSHKit::Backend::Abstract.any_instance.stubs(:execute)
+      .with { |*args| args.join(" ").include?("workers/web") }
+      .raises(SSHKit::Command::Failed.new("Permission denied"))
+
+    assert_match "Could not record 4 workers for web on 1.1.1.1 (Permission denied), nor remove the count recorded before, so the next deploy may boot that one",
+      run_command("workers", "web", "4")
   end
 
   test "a host that did not reach the count records nothing before its re-boot" do
