@@ -183,7 +183,7 @@ class Dash::Cli::Main < Dash::Cli::Base
     puts "No documentation found for #{section}"
   end
 
-  desc "doctor", "Diagnose deploy readiness of servers, registry, proxy, ports, DNS, certificates, per-role readiness gates, and proxy drift"
+  desc "doctor", "Diagnose deploy readiness of servers, registry, proxy, ports, DNS, certificates, per-role readiness gates, worker fit, and proxy drift"
   option :json, type: :boolean, default: false, desc: "Print the results as JSON (exits 1 when a check fails)"
   def doctor
     return doctor_json if options[:json]
@@ -429,7 +429,8 @@ class Dash::Cli::Main < Dash::Cli::Base
       say "Deploying #{config.service}#{" to #{config.destination}" if config.destination} (version #{config.abbreviated_version})", :magenta
       config.roles.each do |role|
         replicas = " #{role.replicas}" if role.replicas.scalable?
-        say "  #{role.name}: #{banner_hosts(role)}#{replicas} — readiness: #{role.readiness_description}", (:yellow if role.readiness_source == :none)
+        workers = ", #{role.workers}" if role.workers
+        say "  #{role.name}: #{banner_hosts(role)}#{replicas}#{workers} — readiness: #{role.readiness_description}", (:yellow if role.readiness_source == :none)
       end
       say "  proxy: #{config.proxy_hosts.join(", ")}" if config.proxy_hosts.any?
       if config.proxy.load_balancing?

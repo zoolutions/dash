@@ -1088,6 +1088,15 @@ class CliMainTest < CliTestCase
     end
   end
 
+  test "deploy config banner names a role's worker bounds and budget" do
+    Dash::Cli::Main.any_instance.expects(:invoke).at_least_once
+
+    run_command("deploy", config_file: "deploy_with_workers").tap do |output|
+      assert_match "web: 1 host (1.1.1.1), workers 1–8 in WEB_CONCURRENCY, 900M each — readiness", output
+      assert_match "plain: 1 host (1.1.1.3) — readiness", output
+    end
+  end
+
   test "deploy config banner names the readiness source per role" do
     Dash::Cli::Main.any_instance.expects(:invoke).at_least_once
 

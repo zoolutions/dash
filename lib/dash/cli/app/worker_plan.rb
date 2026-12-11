@@ -18,12 +18,17 @@ class Dash::Cli::App::WorkerPlan
   # host, a rollout target. `replicas` is how many containers the host runs once they are
   # up, `new_replicas` how many of them this boot starts.
   def self.capture(sshkit, role, host, replicas:, new_replicas:)
+    counts, stats = snapshot(sshkit, role, host)
+    new(role, host, replicas: replicas, new_replicas: new_replicas, live: counts.values, stats: stats)
+  end
+
+  # [ { container name => live workers }, host stats ] from one Commands::App#worker_snapshot.
+  def self.snapshot(sshkit, role, host)
     output = sshkit.capture_with_info(*DASH.app(role: role, host: host).worker_snapshot, raise_on_non_zero_exit: false)
     processes, *stats = Dash::Commands::App.split_states(output)
 
-    new(role, host, replicas: replicas, new_replicas: new_replicas,
-      live: Dash::Commands::App.worker_counts(processes, pattern: role.workers.process_pattern).values,
-      stats: Dash::HostStats.parse(stats.join("\n#{Dash::Commands::App::BOOT_STATE_SEPARATOR}\n")))
+    [ Dash::Commands::App.worker_counts(processes, pattern: role.workers.process_pattern),
+      Dash::HostStats.parse(stats.join("\n#{Dash::Commands::App::BOOT_STATE_SEPARATOR}\n")) ]
   end
 
   # `live` is the worker count of each running container of the role on the host; a
@@ -148,6 +153,13 @@ class Dash::Cli::App::WorkerPlan
 
   def memory_check
     role.boot&.memory_check || role.config.boot.memory_check || "fail"
+  end
+
+  # What `min` workers need (old and new containers side by side, with the overlap) against
+  # what is usable.
+  def overlap_need_description
+    need = workers.need(workers.min, replicas: replicas)
+    "#{human(need)}#{" with old and new containers side by side" if workers.overlap?}, more than the #{human(workers.usable(mem_total))} usable"
   end
 
   # A check that was due and could not be made, because the host's memory did not read.

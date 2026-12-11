@@ -2,6 +2,10 @@
 # replica's slot, version and docker status - one `docker ps` per host. A host that cannot
 # be read is listed under the role's `unread` rather than shown as running nothing.
 #
+# A role with `workers:` adds each replica's live worker count and, per host, the count a
+# deploy would boot there with the CPUs, memory and fit it was worked out from - one more
+# round trip per host, for those roles only.
+#
 # A scaled role adds its scale bounds and its pool members; a started member whose host
 # lists no replica of the role is an `orphan`. A pool that cannot be read is the role's
 # `error`, so one provider outage does not hide the other roles.
@@ -26,15 +30,32 @@ class Dash::Diagnostics::Scale < Dash::Diagnostics::Base
     end
 
     def role_status(role)
-      read = per_host(in_scope(role.hosts)) { |backend, host| { replicas: self.class.replicas(role, backend.capture_with_info(*DASH.app(role: role, host: host).replica_status)) } }
+      read = per_host(in_scope(role.hosts)) { |backend, host| host_status(role, backend, host) }
       hosts = read.reject { |host| host[:error] }.to_h { |host| [ host[:host], host[:replicas] ] }
 
       status = { role: role.name, min: role.replicas.min, max: role.replicas.max, total: hosts.values.sum(&:size),
         unread: read.select { |host| host[:error] }, hosts: hosts }
+      status[:workers] = workers_status(role, read) if role.workers
       status.merge!(scale: { min: role.scale.min, max: role.scale.max }, members: members(role, hosts)) if role.scaled?
       status
     rescue Dash::Autoscale::ProviderError => e
       { role: role.name, error: e.message }
+    end
+
+    def host_status(role, backend, host)
+      replicas = self.class.replicas(role, backend.capture_with_info(*DASH.app(role: role, host: host).replica_status))
+      return { replicas: replicas } unless role.workers
+
+      counts, stats = Dash::Cli::App::WorkerPlan.snapshot(backend, role, host)
+      replicas.each { |replica| replica[:workers] = counts[role.replica_name(replica[:replica], replica[:version])].to_i.nonzero? }
+      plan = Dash::Cli::App::WorkerPlan.new(role, host, replicas: [ replicas.size, role.replicas.min ].max, live: counts.values, stats: stats)
+
+      { replicas: replicas, workers: { target: plan.count, computed: plan.computed, fit: plan.fit, cpus: plan.cpus, memory_bytes: plan.mem_total } }
+    end
+
+    def workers_status(role, read)
+      { env: role.workers.env, min: role.workers.min, max: role.workers.max,
+        hosts: read.reject { |host| host[:error] }.to_h { |host| [ host[:host], host[:workers] ] } }
     end
 
     # The run's --hosts, read directly: DASH.hosts would expand every role's hosts, and one

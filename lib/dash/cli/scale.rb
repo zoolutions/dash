@@ -301,12 +301,21 @@ class Dash::Cli::Scale < Dash::Cli::Base
         say format("  %-20s %-3s %s", host, "-", "no replicas running") if replicas.empty?
 
         replicas.each do |replica|
-          say format("  %-20s %-3s %-20s %s", host, replica[:replica], replica[:version], replica[:status])
+          workers = "  #{replica[:workers] || "?"} #{"worker".pluralize(replica[:workers] || 2)}" if role[:workers]
+          say format("  %-20s %-3s %-20s %s%s", host, replica[:replica], replica[:version], replica[:status], workers)
         end
       end
 
+      print_workers(role[:workers]) if role[:workers]
       role[:unread].each { |host| say format("  %-20s %-3s %s", host[:host], "-", "could not read (#{host[:error]})"), :red }
       Array(role[:members]).each { |member| print_member(member) }
+    end
+
+    def print_workers(workers)
+      workers[:hosts].each do |host, plan|
+        facts = [ ("#{plan[:cpus]} CPUs" if plan[:cpus]), ("fit #{plan[:fit]}" if plan[:fit]) ].compact.join(", ")
+        say format("  %-20s %s", host, "#{workers[:env]}: a deploy boots #{plan[:target] || "?"} (computed #{plan[:computed]}#{", #{facts}" if facts.present?})")
+      end
     end
 
     def print_member(member)

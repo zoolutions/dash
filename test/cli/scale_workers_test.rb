@@ -162,6 +162,33 @@ class CliScaleWorkersTest < CliTestCase
     end
   end
 
+  test "status shows each replica's live workers and what a deploy would boot per host" do
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
+      .with { |*args| args.join(" ").include?("{{.Names}}\\t{{.Status}}") }
+      .returns("app-web-123\tUp 2 hours\n")
+    stub_processes "1.1.1.1", { "app-web-123" => 3 }
+
+    run_command("status", "web").tap do |output|
+      assert_match "123                  Up 2 hours  3 workers", output
+      assert_match "WEB_CONCURRENCY: a deploy boots 3 (computed 4, 4 CPUs)", output
+    end
+
+    json = JSON.parse(run_command("status", "web", "--json"))["roles"].first
+    assert_equal 3, json["hosts"]["1.1.1.1"].first["workers"]
+    assert_equal({ "target" => 3, "computed" => 4, "fit" => nil, "cpus" => 4, "memory_bytes" => nil }, json["workers"]["hosts"]["1.1.1.1"])
+    assert_equal [ "WEB_CONCURRENCY", 1, 8 ], json["workers"].values_at("env", "min", "max")
+  end
+
+  test "status of a role without workers has no workers in its shape" do
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
+      .with { |*args| args.join(" ").include?("{{.Names}}\\t{{.Status}}") }
+      .returns("app-plain-123\tUp 2 hours\n")
+
+    json = JSON.parse(run_command("status", "plain", "--json"))["roles"].first
+    assert_not json.key?("workers")
+    assert_not json["hosts"]["1.1.1.3"].first.key?("workers")
+  end
+
   private
     def run_command(*command, config: :with_workers)
       stdouted { Dash::Cli::Scale.start([ *command, "-c", "test/fixtures/deploy_#{config}.yml" ]) }
