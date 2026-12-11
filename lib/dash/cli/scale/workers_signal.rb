@@ -41,11 +41,18 @@ class Dash::Cli::Scale::WorkersSignal
     raise Dash::Cli::BootError, "Could not list the containers of #{role} on #{host}, so their workers cannot be counted" if live.nil?
 
     containers.all? { |container| change(sshkit, app, host, container, live[container].to_i) }.tap do |reached|
-      sshkit.execute(*app.write_workers_record(count)) if reached
+      record(sshkit, app, host) if reached
     end
   end
 
   private
+    # The signals already took effect, so a record that cannot be written only warns.
+    def record(sshkit, app, host)
+      sshkit.execute(*app.write_workers_record(count))
+    rescue SSHKit::Command::Failed => e
+      sshkit.warn "Could not record #{count} workers for #{role} on #{host}, so the next deploy sizes it afresh: #{e.message.strip}"
+    end
+
     def change(sshkit, app, host, container, current)
       if current.zero?
         sshkit.warn "No process of #{container} on #{host} matches \"#{role.workers.process_pattern}\", so its workers cannot be counted"

@@ -222,6 +222,23 @@ class CliScaleWorkersTest < CliTestCase
     assert stopped.any?, "the old container was not stopped"
   end
 
+  test "a signalled host whose record cannot be written warns, and the post hook still runs" do
+    stub_running "1.1.1.1" => [ "app-web-123" ]
+    stub_processes "1.1.1.1", { "app-web-123" => 2 }
+    stub_wait "app-web-123", reached: 4
+    SSHKit::Backend::Abstract.any_instance.stubs(:execute).with { |*args| !args.join(" ").include?("workers/web") }
+    SSHKit::Backend::Abstract.any_instance.stubs(:execute)
+      .with { |*args| args.join(" ").include?("echo 4 > .dash/apps/app/workers/web") }
+      .raises(SSHKit::Command::Failed.new("No space left on device"))
+    Dash::Cli::Scale.any_instance.stubs(:run_hook)
+    Dash::Cli::Scale.any_instance.expects(:run_hook).with("post-scale-workers", role: "web", hosts: "1.1.1.1", workers: "4")
+
+    output = run_command("workers", "web", "4")
+
+    assert_match "Could not record 4 workers for web on 1.1.1.1, so the next deploy sizes it afresh: No space left on device", output
+    assert_no_match "docker run --detach", output
+  end
+
   test "a host that did not reach the count records nothing before its re-boot" do
     stub_running "1.1.1.1" => [ "app-web-123" ]
     stub_processes "1.1.1.1", { "app-web-123" => 2 }
