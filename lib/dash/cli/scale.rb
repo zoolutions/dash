@@ -30,6 +30,33 @@ class Dash::Cli::Scale < Dash::Cli::Base
     end
   end
 
+  desc "workers ROLE COUNT", "Run COUNT worker processes in every container of ROLE, with the app server's signals (or a re-boot at the running version)"
+  option :timeout, type: :numeric, default: 30, desc: "Seconds to wait for a container to reach COUNT before its host is re-booted instead"
+  def workers(role_name, count)
+    role = scalable_role(role_name)
+    count = Integer(count, 10)
+    ensure_workers_within_bounds(role, count)
+
+    modify(lock: true) do
+      hosts = in_scope(role.hosts)
+      running = running_replicas(role).slice(*hosts).reject { |_host, replicas| replicas.empty? }
+      raise Dash::Cli::BootError, "Nothing of #{role} runs on #{hosts.join(", ")} to change, deploy it first" if running.empty?
+
+      run_hook "pre-scale-workers", role: role.name, hosts: running.keys.join(","), workers: count.to_s
+
+      containers = running.to_h { |host, replicas| [ host, replicas.to_h { |replica, version| [ role.replica_name(replica, version), version ] } ] }
+      reboot = role.workers.signals? ? Dash::Cli::Scale::WorkersSignal.new(self, role, count: count, timeout: options[:timeout]).run(containers) : running.keys
+
+      if reboot.any?
+        say "Re-booting #{role} on #{reboot.join(", ")}: #{role.workers.signals? ? "it did not answer its signals" : "signals: false"}", :yellow
+        Dash::Cli::Scale::WorkersReboot.new(self, role, count: count).run(reboot.to_h { |host| [ host, host_version(role, running[host]) ] })
+      end
+
+      run_hook "post-scale-workers", role: role.name, hosts: running.keys.join(","), workers: count.to_s
+      say "#{role} now runs #{count} #{"worker".pluralize(count)} per container on #{running.size} #{"host".pluralize(running.size)}", :magenta
+    end
+  end
+
   desc "status [ROLE]", "Show the containers of each role per host (or one role)"
   option :json, type: :boolean, default: false, desc: "Print the status as JSON"
   def status(role_name = nil)
@@ -86,6 +113,21 @@ class Dash::Cli::Scale < Dash::Cli::Base
       DASH.run_directory_ensured_on.delete(member.host) if skipped
     end
 
+    # The version names the image, so a container a boot renamed out of the way
+    # (`<version>_replaced_<hex>`) still runs `<version>`.
+    def host_version(role, replicas)
+      version = replicas[1] || replicas.values.first || raise(Dash::Cli::BootError, "Nothing of #{role} runs on a host to scale from, deploy it first")
+      version.sub(/_replaced_\h{16}\z/, "")
+    end
+
+    def using_version(version)
+      old_version = DASH.config.version
+      DASH.config.version = version
+      yield
+    ensure
+      DASH.config.version = old_version
+    end
+
     def deploy_loadbalancer(except: nil)
       targets = DASH.loadbalancer_config.target_hosts - Array(except)
 
@@ -110,6 +152,19 @@ class Dash::Cli::Scale < Dash::Cli::Base
         raise ArgumentError, "#{role} runs #{bounds.min} to #{bounds.max} containers on its #{hosts} #{"host".pluralize(hosts)} " \
           "(replicas min #{role.replicas.min}, max #{role.replicas.max} per host), not #{count}"
       end
+    end
+
+    def ensure_workers_within_bounds(role, count)
+      workers = role.workers || raise(ArgumentError, "#{role} has no workers: block in deploy.yml, so dash does not know which variable sets its worker count")
+
+      unless count >= workers.min && (workers.max.nil? || count <= workers.max)
+        raise ArgumentError, "#{role} runs #{workers.min} to #{workers.max || "any number of"} workers per container, not #{count}"
+      end
+    end
+
+    # The run's --hosts, read directly: DASH.hosts would expand every role's hosts.
+    def in_scope(hosts)
+      DASH.specific_hosts ? hosts & DASH.specific_hosts : hosts
     end
 
     def ensure_within_scale_bounds(role, count)
@@ -234,21 +289,6 @@ class Dash::Cli::Scale < Dash::Cli::Base
       removals.each { |host, replicas| replicas.each { |replica| say "Removed #{role.replica_name(replica, running[host][replica])} on #{host}" } }
 
       run_hook "post-scale-in", role: role.name, hosts: hosts.join(","), replicas: count.to_s
-    end
-
-    # The version names the image, so a container a boot renamed out of the way
-    # (`<version>_replaced_<hex>`) still runs `<version>`.
-    def host_version(role, replicas)
-      version = replicas[1] || replicas.values.first || raise(Dash::Cli::BootError, "Nothing of #{role} runs on a host to scale from, deploy it first")
-      version.sub(/_replaced_\h{16}\z/, "")
-    end
-
-    def using_version(version)
-      old_version = DASH.config.version
-      DASH.config.version = version
-      yield
-    ensure
-      DASH.config.version = old_version
     end
 
     def print_status(role)
