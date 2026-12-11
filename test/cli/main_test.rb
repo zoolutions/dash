@@ -417,6 +417,40 @@ class CliMainTest < CliTestCase
     assert_not DASH.holding_lock?
   end
 
+  test "deploy retries once when the lock is released while its status is read" do
+    Thread.report_on_exception = false
+
+    SSHKit::Backend::Abstract.any_instance.stubs(:execute)
+    Dir.stubs(:chdir)
+
+    SSHKit::Backend::Abstract.any_instance.stubs(:execute)
+      .with { |*arg| arg[0..1] == [ :mkdir, ".dash/lock-app" ] }
+      .raises(RuntimeError, "mkdir: cannot create directory ‘kamal/lock-app’: File exists").then
+      .returns(nil)
+
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_debug)
+      .with { |*args| args.first(2) == [ :stat, ".dash/lock-app" ] }
+      .raises(RuntimeError, "stat: cannot statx '.dash/lock-app': No such file or directory")
+
+    Dash::Cli::Main.any_instance.stubs(:invoke)
+    stub_git_and_registry_mirror
+
+    output = run_command("deploy")
+    assert_no_match /Deploy lock already in place/, output
+    assert_match /Releasing the deploy lock/, output
+  end
+
+  # A `return`, `break` or `throw` out of the locked block is a clean exit, not a failure:
+  # a release that fails then must still fail the command.
+  test "a release that fails after a non-local exit from the locked block raises" do
+    cli = Dash::Cli::Main.new
+    release = -> { raise Errno::ECONNRESET }
+
+    assert_raises(Errno::ECONNRESET) do
+      catch(:done) { cli.send(:releasing, "deploy lock", release) { throw :done } }
+    end
+  end
+
   test "deploy with --lock-wait fails at once on a lock whose acquire was interrupted" do
     Thread.report_on_exception = false
 

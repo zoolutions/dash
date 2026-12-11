@@ -67,34 +67,37 @@ class CommandsLockTest < ActiveSupport::TestCase
 
   # A cancel between the acquire's mkdir and its details write leaves a directory with no
   # details. Every deploy's mkdir still fails on it, so it must read as held and release cleanly.
+  # The commands run in a real sh: their precedence and exit statuses are the point.
   test "a lock directory without details reads as held and releases" do
-    Dir.mktmpdir do |dir|
-      Dir.chdir(dir) do
-        FileUtils.mkdir_p(".dash/lock-app-production")
+    status, release = new_command.status, new_command.release
 
-        assert_equal "Message: #{Dash::Commands::Lock::MISSING_DETAILS}\n", sh(new_command.status)
+    in_scratch_directory do
+      FileUtils.mkdir_p(".dash/lock-app-production")
 
-        File.write(".dash/lock-app-production/details", "")
-        assert_equal "Message: #{Dash::Commands::Lock::MISSING_DETAILS}\n", sh(new_command.status)
+      assert_equal "Message: #{Dash::Commands::Lock::MISSING_DETAILS}\n", sh(status)
 
-        sh new_command.release
-        assert_not File.exist?(".dash/lock-app-production")
-      end
+      File.write(".dash/lock-app-production/details", "")
+      assert_equal "Message: #{Dash::Commands::Lock::MISSING_DETAILS}\n", sh(status)
+
+      sh release
+      assert_not File.exist?(".dash/lock-app-production")
     end
   end
 
   test "an acquired lock reads back its details, and a missing one fails like before" do
-    Dir.mktmpdir do |dir|
-      Dir.chdir(dir) do
-        Dash::Git.stubs(:user_name).returns("Jane")
-        FileUtils.mkdir_p(".dash")
-        sh new_command.acquire("Hello", "123")
+    Dash::Git.stubs(:user_name).returns("Jane")
+    acquire, status, release = new_command.acquire("Hello", "123"), new_command.status, new_command.release
 
-        assert_match(/\ALocked by: Jane at \S+\nVersion: 123\nMessage: Hello\z/, sh(new_command.status))
+    in_scratch_directory do
+      FileUtils.mkdir_p(".dash")
+      sh acquire
 
-        sh new_command.release
-        _, error, status = Open3.capture3("sh", "-c", new_command.status.join(" "))
-        assert_not status.success?
+      assert_match(/\ALocked by: Jane at \S+\nVersion: 123\nMessage: Hello\z/, sh(status))
+
+      sh release
+      [ status, release ].each do |command|
+        _, error, exit_status = Open3.capture3("sh", "-c", command.join(" "))
+        assert_not exit_status.success?
         assert_match "No such file or directory", error
       end
     end
@@ -105,6 +108,11 @@ class CommandsLockTest < ActiveSupport::TestCase
   end
 
   private
+    # Commands are built before the chdir: building one outside a git checkout shells out to git.
+    def in_scratch_directory(&block)
+      Dir.mktmpdir { |dir| Dir.chdir(dir, &block) }
+    end
+
     def sh(command)
       output, error, status = Open3.capture3("sh", "-c", command.join(" "))
       assert status.success?, "#{command.join(" ")} failed: #{error}"

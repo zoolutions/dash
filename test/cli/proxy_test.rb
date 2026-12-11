@@ -252,9 +252,26 @@ class CliProxyTest < CliTestCase
       .raises(Errno::ECONNRESET)
     Dash::Cli::Proxy.any_instance.expects(:execute_lock_release).with { |lock: nil, hosts: nil| lock.nil? }.once
 
-    assert_raises(Interrupt) { run_command("boot") }
+    output = stdouted { assert_raises(Interrupt) { Dash::Cli::Proxy.start([ "boot", "-c", "test/fixtures/deploy_with_proxy.yml" ]) } }
+    assert_match "Error releasing the server lock: Connection reset by peer", output
     assert_not DASH.holding_server_lock?
     assert_not DASH.holding_lock?
+  end
+
+  # Nobody is left to release a server lock whose acquire was cut off before its details:
+  # waiting out the timeout only delays the failure.
+  test "a server lock without details fails at once instead of waiting" do
+    Dash::Cli::Proxy.any_instance.stubs(:execute_lock_acquire)
+      .returns(true)
+      .then.raises(Dash::Cli::Base::LockHeldError)
+    Dash::Cli::Proxy.any_instance.stubs(:capture_lock_status)
+      .returns("Message: #{Dash::Commands::Lock::MISSING_DETAILS}\n")
+    Dash::Cli::Base.any_instance.expects(:sleep).never
+    stub_lock_release
+
+    error = assert_raises(Dash::Cli::LockError) { run_command("boot") }
+    assert_match "dash lock release --server", error.message
+    assert_not DASH.holding_server_lock?
   end
 
   test "a release that fails on one host still releases the others" do

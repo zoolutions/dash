@@ -298,12 +298,14 @@ module Dash::Cli
       # runner cancels or times out a job with INT, then TERM, and a lock left behind fails
       # every later deploy at mkdir. A release that fails after the block failed is printed,
       # never raised over the error the operator needs; after a clean block it still raises.
-      # A second signal during the release ends it there - nothing is deferred.
+      # A second signal during the release ends it there - nothing is deferred. A `return`,
+      # `break` or `throw` out of the block raises nothing, so it counts as a clean exit.
       def releasing(name, release)
-        failed = true
-        result = yield
         failed = false
-        result
+        yield
+      rescue Exception # only noted, always re-raised
+        failed = true
+        raise
       ensure
         begin
           release.call
@@ -361,6 +363,11 @@ module Dash::Cli
               if status
                 say "Server lock is held by:", :magenta
                 puts status
+
+                if status.include?(Dash::Commands::Lock::MISSING_DETAILS)
+                  raise LockError, "Server lock has no details, its acquire was interrupted: nobody will release it, not waiting. Check that no deploy is running, then run 'dash lock release --server'"
+                end
+
                 details_shown = true
               elsif !retried_after_release
                 # Gone already — take one immediate run at it before backing off.
@@ -488,23 +495,25 @@ module Dash::Cli
           unless details_shown
             # The holder can release between our failed mkdir and this read: the lock is
             # free, so take one immediate run at it rather than failing the deploy.
+            released = false
             status = begin
               capture_lock_status
             rescue LockMissingError
+              released = true
               nil
             end
 
-            if status.nil? && !retried_after_release
+            if released && !retried_after_release
               retried_after_release = true
               next
             end
 
-            if status
+            unless released
               say "Deploy lock is held by:", :magenta
               puts status
 
               if status.include?(Dash::Commands::Lock::MISSING_DETAILS)
-                raise LockError, "Deploy lock has no details, its acquire was interrupted: nobody will release it, not waiting. Run 'dash lock help' for more information"
+                raise LockError, "Deploy lock has no details, its acquire was interrupted: nobody will release it, not waiting. Check that no deploy is running, then run 'dash lock release'"
               end
 
               unless status.include?(AUTOMATIC_DEPLOY_LOCK_MESSAGE)
@@ -533,12 +542,31 @@ module Dash::Cli
         DASH.holding_lock = false
       end
 
+      # The holder can release between our failed mkdir and the status read: the lock is free,
+      # so take one more run at it rather than failing on a lock that is gone.
       def raise_if_locked
-        yield
-      rescue LockHeldError
-        say "Deploy lock already in place!", :red
-        puts capture_lock_status
-        raise LockError, "Deploy lock found. Run 'dash lock help' for more information"
+        retried_after_release = false
+
+        begin
+          yield
+        rescue LockHeldError
+          released = false
+          status = begin
+            capture_lock_status
+          rescue LockMissingError
+            released = true
+            nil
+          end
+
+          if released && !retried_after_release
+            retried_after_release = true
+            retry
+          end
+
+          say "Deploy lock already in place!", :red
+          puts status unless released
+          raise LockError, "Deploy lock found. Run 'dash lock help' for more information"
+        end
       end
 
       def execute_lock_acquire(message, lock: DASH.lock, hosts: DASH.primary_host)
