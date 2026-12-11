@@ -99,6 +99,30 @@ class MainTest < IntegrationTest
     assert_container_running host: :vm3, name: "app_with_roles-workers-#{second_version}"
   end
 
+  test "app with workers" do
+    @app = "app_with_roles"
+
+    version = latest_app_version
+    container = "app_with_roles-workers-workers-#{version}"
+
+    output = kamal :deploy, "-d", "workers", capture: true
+    assert_match(/Booting workers on vm3 with \d+ workers? in WEB_CONCURRENCY \(computed; \d+ CPUs?, /, output)
+    assert_operator live_workers(:vm3, container), :>=, 1
+
+    kamal :scale, :workers, :workers, "3", "-d", "workers"
+    assert_equal 3, live_workers(:vm3, container)
+    assert_container_running host: :vm3, name: container
+
+    kamal :scale, :workers, :workers, "1", "-d", "workers"
+    assert_equal 1, live_workers(:vm3, container)
+
+    second_version = update_app_rev
+
+    output = kamal :redeploy, "-d", "workers", capture: true
+    assert_match "Booting workers on vm3 with 1 worker in WEB_CONCURRENCY (running 1;", output
+    assert_equal 1, live_workers(:vm3, "app_with_roles-workers-workers-#{second_version}")
+  end
+
   test "app with replicas" do
     @app = "app_with_roles"
 
@@ -397,6 +421,11 @@ class MainTest < IntegrationTest
       assert_match /KAMAL_RECORDED_AT=\d\d\d\d-\d\d-\d\dT\d\d:\d\d:\d\dZ/, output
       assert_match "KAMAL_HOSTS=vm1,vm2", output
       assert_match "KAMAL_ROLES=web", output
+    end
+
+    # The workers `docker top` shows in a container, counted the way dash counts them.
+    def live_workers(host, container)
+      vm_exec(host, "docker top #{container} -o pid,args", capture: true).lines.count { |line| line.include?("cluster-worker") }
     end
 
     def assert_hook_output(output)

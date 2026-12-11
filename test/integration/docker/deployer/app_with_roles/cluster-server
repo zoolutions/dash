@@ -1,0 +1,28 @@
+#!/bin/sh
+# A stand-in for a preforking app server (Puma, Unicorn, Pitchfork), for the `workers:`
+# integration test: it forks WEB_CONCURRENCY workers, one more on TTIN and one fewer on
+# TTOU (never below one), and its workers show up in `docker top` as cluster-worker.
+workers=""
+
+grow() {
+  /usr/local/bin/cluster-worker &
+  workers="$workers $!"
+}
+
+shrink() {
+  set -- $workers
+  [ $# -gt 1 ] || return 0
+  eval "last=\${$#}"
+  kill "$last"
+  workers=$(echo "$workers" | sed "s/ $last\$//")
+}
+
+trap grow TTIN
+trap shrink TTOU
+# The nginx base image stops with SIGQUIT.
+trap 'kill $workers; exit 0' TERM INT QUIT
+
+i=0
+while [ "$i" -lt "${WEB_CONCURRENCY:-1}" ]; do grow; i=$((i + 1)); done
+
+while true; do sleep 1 & wait $!; done
