@@ -46,6 +46,8 @@ class Dash::Diagnostics::Doctor::WorkerChecks
         result target, :warn, "could not read the memory of #{host}: #{plan}"
       elsif (shortfall = plan.memory_shortfall)
         result target, (plan.memory_check == "warn" ? :warn : :fail), "a deploy now would #{plan.memory_check == "warn" ? "warn" : "fail"} its memory preflight: #{shortfall}"
+      elsif plan.computed? && plan.cpus.nil?
+        result target, :warn, "could not read the CPUs of #{host}, so a deploy boots #{role}'s min: #{plan}"
       elsif plan.fit && plan.fit < role.workers.min
         result target, :warn, "min #{role.workers.min} workers need #{plan.overlap_need_description}, so a deploy can run the host out of memory: #{plan}"
       else

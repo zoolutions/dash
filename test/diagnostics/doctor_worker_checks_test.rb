@@ -37,6 +37,15 @@ class DiagnosticsDoctorWorkerChecksTest < DiagnosticsTestCase
     assert_match "min 1 workers need 3.1 GiB with old and new containers side by side, more than the 1.7 GiB usable", detail
   end
 
+  test "warns where the CPUs cannot be read and a deploy would boot min" do
+    stub_snapshot "1.1.1.1", workers: 0, cpus: nil, total_gib: 16
+    stub_snapshot "1.1.1.2", workers: 0, cpus: 4, total_gib: nil
+
+    status, message = results.to_h { |target, *rest| [ target, rest ] }.fetch("web 1.1.1.1")
+    assert_equal :warn, status
+    assert_match "could not read the CPUs of 1.1.1.1, so a deploy boots web's min: 1 worker in WEB_CONCURRENCY (computed;", message
+  end
+
   test "a host that cannot be read warns, never crashes the doctor" do
     SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info).raises(Errno::ECONNREFUSED)
 
