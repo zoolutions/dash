@@ -27,6 +27,8 @@ class Views::Docs::Pages::Hooks < DocsUI::Page
     [ "post-scale-out", "after the new containers are ready (a joined member of a proxied role is in the load balancer)", "scale set", "", "dash" ],
     [ "pre-scale-in", "before `dash scale set` removes containers of a role, or a pool member leaves it", "scale set", "", "dash" ],
     [ "post-scale-in", "after they are stopped (drained first, when the proxy or `drain` applies) and a leaving member is powered off", "scale set", "", "dash" ],
+    [ "pre-scale-workers", "before `dash scale workers` changes the worker count of a role's containers", "scale workers", "", "dash" ],
+    [ "post-scale-workers", "after every container runs the new count, by signal or by re-boot", "scale workers", "", "dash" ],
     [ "docker-setup", "after Docker is confirmed installed on every host", "server bootstrap, setup", "", "" ]
   ].freeze
 
@@ -81,6 +83,10 @@ class Views::Docs::Pages::Hooks < DocsUI::Page
         once it answers SSH and before anything is booted on it, `pre-scale-in`
         before it leaves the load balancer or is drained.
 
+        `pre-scale-workers` and `post-scale-workers` wrap `dash scale workers`:
+        `DASH_HOSTS` is the hosts running the role and `DASH_WORKERS` the worker
+        count every container runs afterwards.
+
         `pre-connect` runs before the first SSH connection of a command, so it
         fires for `dash app logs` as much as for `dash deploy`; use
         `DASH_COMMAND` to scope it. `pre-traefik-reboot` / `post-traefik-reboot`
@@ -107,8 +113,9 @@ class Views::Docs::Pages::Hooks < DocsUI::Page
         | `DASH_DESTINATION` | the `-d` destination, when one is set |
         | `DASH_HOSTS` | comma-separated hosts the event concerns (the boot group, the single host, or the whole target) |
         | `DASH_ROLES` | comma-separated roles, when the command was narrowed with `--roles` |
-        | `DASH_ROLE` | the one role, on the proxy-deploy, app-stop and scale hooks |
+        | `DASH_ROLE` | the one role, on the proxy-deploy, app-stop, scale and scale-workers hooks |
         | `DASH_REPLICAS` | the role's resulting container count, on the scale hooks |
+        | `DASH_WORKERS` | the worker count per container, on the scale-workers hooks |
         | `DASH_COMMAND` / `DASH_SUBCOMMAND` | the command being run, e.g. `deploy`, or `app` / `boot` |
         | `DASH_LOCK` | `true` when the command holds the deploy lock |
         | `DASH_RUNTIME` | seconds elapsed, on `post-deploy` |

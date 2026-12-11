@@ -269,7 +269,8 @@ class Views::Docs::Pages::WorkerRoles < DocsUI::Page
         hosts` is what the database sees, and it has to fit the database's (or
         the pooler's) connection limit. For web, raising `WEB_CONCURRENCY` on one host is
         still the cheaper first move — Puma workers share memory through
-        `preload_app!` — and replicas of a proxied role are all targets of the
+        `preload_app!`, and [Worker processes](/docs/worker-processes) sizes that
+        count per host — and replicas of a proxied role are all targets of the
         role's one dash-proxy service on that host.
 
         Replicas share the host's volumes: fine for read-only config or a

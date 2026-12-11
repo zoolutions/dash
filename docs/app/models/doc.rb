@@ -33,6 +33,7 @@ class Doc
 
   # Deploying — narrative guides for the deploy path
   page "Worker roles",   group: "Deploying", slug: "worker-roles", view: "WorkerRoles"
+  page "Worker processes", group: "Deploying", slug: "worker-processes", view: "WorkerProcesses"
   page "Hooks",          group: "Deploying"
   page "Canary rollout", group: "Deploying", slug: "rollout", view: "CanaryRollout"
   page "Reading the deploy report", group: "Deploying", slug: "deploy-report", view: "DeployReport"
