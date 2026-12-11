@@ -234,6 +234,12 @@ class Views::Docs::Pages::Commands < DocsUI::Page
         destination in one `concurrency:` group with `cancel-in-progress:
         false`, and run the step in the same job.
 
+        Commands that touch the proxy also hold the shared server lock, which
+        is released first, so a cancel can leave it too. It is shared by every
+        destination on those hosts and `--json` does not report it: read
+        `dash lock status --server`, and run `dash lock release --server`
+        only when no deploy to any destination on those hosts is running.
+
         A cancel that lands inside the acquire itself can leave the lock
         directory without its details. `dash lock status` then reports it
         held with the message *No lock details, an acquire was interrupted*,

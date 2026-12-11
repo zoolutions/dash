@@ -293,6 +293,24 @@ class CliProxyTest < CliTestCase
     assert_raises(Dash::Cli::LockError) { run_command("boot") }
   end
 
+  # An INT/TERM between hosts is not a StandardError, but the hosts already taken are
+  # provably this process's: roll them back, or they stay locked with nobody to release them.
+  [ Interrupt.new, SignalException.new("TERM") ].each do |signal|
+    test "a #{signal.class} mid-acquire rolls back the server-lock hosts already taken" do
+      Dash::Cli::Proxy.any_instance.stubs(:execute_lock_acquire)
+        .returns(true)
+        .then.returns(true)
+        .then.raises(signal)
+
+      stub_lock_release
+      expect_lock_release(host: "1.1.1.1").once
+      expect_lock_release(host: "1.1.1.2").never
+
+      assert_raises(signal.class) { run_command("boot") }
+      assert_not DASH.holding_server_lock?
+    end
+  end
+
   test "a release that fails on one host still releases the others" do
     stub_lock_release
     expect_lock_release(host: "1.1.1.1").once.raises(Errno::ECONNRESET)
