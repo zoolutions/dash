@@ -235,6 +235,8 @@ class Views::Docs::Pages::Commands < DocsUI::Page
         and `--json` shows `held: true` with no version, so the guarded step
         above leaves it alone and `--lock-wait` fails at once instead of
         waiting. Check that no deploy is running, then `dash lock release`.
+        The shared server lock can be left the same way; `dash lock status
+        --server` shows it per host, and `dash lock release --server` clears it.
       MD
     end
   end

@@ -339,9 +339,11 @@ module Dash::Cli
 
         loop do
           held = []
+          contended = nil
 
           begin
             server_lock_hosts.each do |host|
+              contended = host
               execute_lock_acquire(AUTOMATIC_DEPLOY_LOCK_MESSAGE, lock: DASH.server_lock, hosts: host)
               held << host
             end
@@ -355,7 +357,8 @@ module Dash::Cli
               # That means the lock is free, not that anything went wrong, so
               # it must never escape as LockMissingError and fail the deploy.
               status = begin
-                capture_lock_status(lock: DASH.server_lock, hosts: server_lock_hosts.first)
+                # The host that refused us: the ones before it were just rolled back.
+                capture_lock_status(lock: DASH.server_lock, hosts: contended)
               rescue LockMissingError
                 nil
               end

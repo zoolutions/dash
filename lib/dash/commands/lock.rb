@@ -11,8 +11,8 @@ class Dash::Commands::Lock < Dash::Commands::Base
 
   # What status reads for a lock directory with no details: an acquire cut off between its
   # mkdir and its details write. Plain ASCII with no shell metacharacters: it is echoed
-  # inside double quotes.
-  MISSING_DETAILS = "No lock details, an acquire was interrupted. Check that no deploy is running, then run dash lock release"
+  # inside double quotes, followed by the release command for this lock's scope.
+  MISSING_DETAILS = "No lock details, an acquire was interrupted"
 
   attr_reader :scope
 
@@ -41,7 +41,7 @@ class Dash::Commands::Lock < Dash::Commands::Base
   def status
     combine \
       stat_lock_dir,
-      [ "(", *any(combine([ :test, "-s", lock_details_file ], read_lock_details), [ :echo, "\"Message: #{MISSING_DETAILS}\"" ]), ")" ]
+      [ "(", *any(combine([ :test, "-s", lock_details_file ], read_lock_details), [ :echo, "\"Message: #{missing_details}\"" ]), ")" ]
   end
 
   def ensure_locks_directory
@@ -49,6 +49,14 @@ class Dash::Commands::Lock < Dash::Commands::Base
   end
 
   private
+    def missing_details
+      "#{MISSING_DETAILS}. Check that no deploy is running, then run #{release_command}"
+    end
+
+    def release_command
+      scope == :server ? "dash lock release --server" : "dash lock release"
+    end
+
     def write_lock_details(message, version)
       write \
         [ :echo, "\"#{Base64.encode64(lock_details(message, version))}\"" ],

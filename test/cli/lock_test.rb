@@ -3,7 +3,7 @@ require_relative "cli_test_case"
 class CliLockTest < CliTestCase
   test "status" do
     run_command("status").tap do |output|
-      assert_match "Running /usr/bin/env stat .dash/lock-app > /dev/null && ( test -s .dash/lock-app/details && cat .dash/lock-app/details | base64 -d || echo \"Message: #{Dash::Commands::Lock::MISSING_DETAILS}\" ) on 1.1.1.1", output
+      assert_match "Running /usr/bin/env stat .dash/lock-app > /dev/null && ( test -s .dash/lock-app/details && cat .dash/lock-app/details | base64 -d || echo \"Message: No lock details, an acquire was interrupted. Check that no deploy is running, then run dash lock release\" ) on 1.1.1.1", output
     end
   end
 
@@ -35,9 +35,9 @@ class CliLockTest < CliTestCase
   test "status --server reports every server-lock host" do
     run_command("status", "--server").tap do |output|
       assert_match "Server lock on 1.1.1.1:", output
-      assert_match "Running /usr/bin/env stat .dash/lock-server > /dev/null && ( test -s .dash/lock-server/details && cat .dash/lock-server/details | base64 -d || echo \"Message: #{Dash::Commands::Lock::MISSING_DETAILS}\" ) on 1.1.1.1", output
+      assert_match "Running /usr/bin/env stat .dash/lock-server > /dev/null && ( test -s .dash/lock-server/details && cat .dash/lock-server/details | base64 -d || echo \"Message: No lock details, an acquire was interrupted. Check that no deploy is running, then run dash lock release --server\" ) on 1.1.1.1", output
       assert_match "Server lock on 1.1.1.2:", output
-      assert_match "Running /usr/bin/env stat .dash/lock-server > /dev/null && ( test -s .dash/lock-server/details && cat .dash/lock-server/details | base64 -d || echo \"Message: #{Dash::Commands::Lock::MISSING_DETAILS}\" ) on 1.1.1.2", output
+      assert_match "Running /usr/bin/env stat .dash/lock-server > /dev/null && ( test -s .dash/lock-server/details && cat .dash/lock-server/details | base64 -d || echo \"Message: No lock details, an acquire was interrupted. Check that no deploy is running, then run dash lock release --server\" ) on 1.1.1.2", output
     end
   end
 

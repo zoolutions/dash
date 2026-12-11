@@ -274,6 +274,25 @@ class CliProxyTest < CliTestCase
     assert_not DASH.holding_server_lock?
   end
 
+  # The status must come from the host that refused the lock: the first host's was just
+  # rolled back, so reading it finds nothing and the wait would run out the timeout.
+  test "a server lock without details on a later host fails at once" do
+    Dash::Cli::Proxy.any_instance.stubs(:execute_lock_acquire)
+      .returns(true)
+      .then.returns(true)
+      .then.raises(Dash::Cli::Base::LockHeldError)
+    Dash::Cli::Proxy.any_instance.stubs(:capture_lock_status)
+      .with { |lock: nil, hosts: nil| hosts == "1.1.1.1" }
+      .raises(Dash::Cli::Base::LockMissingError)
+    Dash::Cli::Proxy.any_instance.stubs(:capture_lock_status)
+      .with { |lock: nil, hosts: nil| hosts == "1.1.1.2" }
+      .returns("Message: #{Dash::Commands::Lock::MISSING_DETAILS}\n")
+    Dash::Cli::Base.any_instance.expects(:sleep).never
+    stub_lock_release
+
+    assert_raises(Dash::Cli::LockError) { run_command("boot") }
+  end
+
   test "a release that fails on one host still releases the others" do
     stub_lock_release
     expect_lock_release(host: "1.1.1.1").once.raises(Errno::ECONNRESET)

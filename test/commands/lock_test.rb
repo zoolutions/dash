@@ -11,7 +11,7 @@ class CommandsLockTest < ActiveSupport::TestCase
 
   test "status" do
     assert_equal \
-      "stat .dash/lock-app-production > /dev/null && ( test -s .dash/lock-app-production/details && cat .dash/lock-app-production/details | base64 -d || echo \"Message: #{Dash::Commands::Lock::MISSING_DETAILS}\" )",
+      "stat .dash/lock-app-production > /dev/null && ( test -s .dash/lock-app-production/details && cat .dash/lock-app-production/details | base64 -d || echo \"Message: No lock details, an acquire was interrupted. Check that no deploy is running, then run dash lock release\" )",
       new_command.status.join(" ")
   end
 
@@ -39,7 +39,7 @@ class CommandsLockTest < ActiveSupport::TestCase
 
   test "server-scoped lock omits service and destination so every deploy collides" do
     assert_equal \
-      "stat .dash/lock-server > /dev/null && ( test -s .dash/lock-server/details && cat .dash/lock-server/details | base64 -d || echo \"Message: #{Dash::Commands::Lock::MISSING_DETAILS}\" )",
+      "stat .dash/lock-server > /dev/null && ( test -s .dash/lock-server/details && cat .dash/lock-server/details | base64 -d || echo \"Message: No lock details, an acquire was interrupted. Check that no deploy is running, then run dash lock release --server\" )",
       new_command(scope: :server).status.join(" ")
   end
 
@@ -74,10 +74,10 @@ class CommandsLockTest < ActiveSupport::TestCase
     in_scratch_directory do
       FileUtils.mkdir_p(".dash/lock-app-production")
 
-      assert_equal "Message: #{Dash::Commands::Lock::MISSING_DETAILS}\n", sh(status)
+      assert_equal "Message: No lock details, an acquire was interrupted. Check that no deploy is running, then run dash lock release\n", sh(status)
 
       File.write(".dash/lock-app-production/details", "")
-      assert_equal "Message: #{Dash::Commands::Lock::MISSING_DETAILS}\n", sh(status)
+      assert_equal "Message: No lock details, an acquire was interrupted. Check that no deploy is running, then run dash lock release\n", sh(status)
 
       sh release
       assert_not File.exist?(".dash/lock-app-production")
