@@ -18,6 +18,7 @@ class Dash::Configuration::Role::Workers
   SUPERVISORS = %w[ thrust thruster tini dumb-init docker-init ]
 
   DEFAULT_SIGNALS = { "up" => "TTIN", "down" => "TTOU" }
+  UNCATCHABLE_SIGNALS = %w[ KILL STOP ]
 
   # The Linux numbers of the signals docker can send, for reading a process's SigCgt mask
   # inside the container: dash's `kill -l` cannot turn a name into a number.
@@ -167,7 +168,10 @@ class Dash::Configuration::Role::Workers
 
     def signal_name(direction, signal)
       name = signal.to_s.upcase.delete_prefix("SIG")
-      Dash::Configuration::Role::Drain::SIGNALS.include?(name) ? name : error("signals/#{direction}", "#{signal} is not a signal docker can send")
+      error "signals/#{direction}", "#{signal} is not a signal docker can send" unless Dash::Configuration::Role::Drain::SIGNALS.include?(name)
+      error "signals/#{direction}", "#{signal} cannot be caught, so no app server scales on it" if UNCATCHABLE_SIGNALS.include?(name)
+
+      name
     end
 
     def master_value

@@ -191,6 +191,8 @@ class ConfigurationRoleWorkersTest < ActiveSupport::TestCase
       { "min" => 3, "max" => 2 } => "servers/web/workers: min (3) cannot be greater than max (2)",
       { "env" => "WEB CONCURRENCY" } => "servers/web/workers/env: WEB CONCURRENCY is not an environment variable name",
       { "signals" => { "up" => "NOPE" } } => "servers/web/workers/signals/up: NOPE is not a signal docker can send",
+      { "signals" => { "up" => "KILL" } } => "servers/web/workers/signals/up: KILL cannot be caught, so no app server scales on it",
+      { "signals" => { "down" => "SIGSTOP" } } => "servers/web/workers/signals/down: SIGSTOP cannot be caught, so no app server scales on it",
       { "signals" => true } => "servers/web/workers/signals: should be a hash with up and down, or false",
       { "master" => "bogus" } => "servers/web/workers/master: must be pid1, child or auto",
       { "process_pattern" => "" } => "servers/web/workers/process_pattern: must not be empty",

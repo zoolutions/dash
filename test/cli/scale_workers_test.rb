@@ -154,8 +154,23 @@ class CliScaleWorkersTest < CliTestCase
       .raises(SSHKit::Command::Failed.new("No such container: app-web-123"))
 
     run_command("workers", "web", "3").tap do |output|
-      assert_match "Could not send TTIN to app-web-123 on 1.1.1.1: No such container: app-web-123; " \
-        "if the image has no sh, set workers/master: pid1", output
+      assert_match "Could not send TTIN to app-web-123 on 1.1.1.1: No such container: app-web-123\n", output
+      assert_no_match "set workers/master: pid1", output
+      assert_match '--env WEB_CONCURRENCY="3"', output
+    end
+  end
+
+  test "an image without sh is pointed at master: pid1" do
+    stub_running "1.1.1.1" => [ "app-web-123" ]
+    stub_processes "1.1.1.1", { "app-web-123" => 2 }
+    stub_web_boot_state
+    SSHKit::Backend::Abstract.any_instance.stubs(:execute).with { |*args| !args.join(" ").include?("kill -s TTIN") }
+    SSHKit::Backend::Abstract.any_instance.stubs(:execute)
+      .with { |*args| args.join(" ").include?("kill -s TTIN") }
+      .raises(SSHKit::Command::Failed.new("OCI runtime exec failed: exec failed: unable to start container process: exec: \"sh\": executable file not found in $PATH: unknown"))
+
+    run_command("workers", "web", "3").tap do |output|
+      assert_match "executable file not found in $PATH: unknown; the image has no sh, so set workers/master: pid1", output
       assert_match '--env WEB_CONCURRENCY="3"', output
     end
   end

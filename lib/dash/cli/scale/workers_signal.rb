@@ -88,7 +88,8 @@ class Dash::Cli::Scale::WorkersSignal
       times.times { sshkit.execute(*app.signal_master(signal, container: container)) }
       true
     rescue SSHKit::Command::Failed => e
-      sshkit.warn "Could not send #{signal} to #{container} on #{host}: #{e.message.strip}#{"; if the image has no sh, set workers/master: pid1" unless role.workers.master == "pid1"}"
+      message = e.message.strip
+      sshkit.warn "Could not send #{signal} to #{container} on #{host}: #{message}#{"; the image has no sh, so set workers/master: pid1" if message.include?("executable file not found")}"
       false
     end
 end
