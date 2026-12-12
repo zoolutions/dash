@@ -94,7 +94,7 @@ class Dash::Configuration::Proxy::Run
     return [] unless publish?
 
     (bind_ips || [ nil ]).flat_map do |bind_ip|
-      host_ip = bind_ip.to_s.delete_prefix("[").delete_suffix("]")
+      host_ip = Dash::Commands::Proxy::PortBindings.canonical_ip(bind_ip.to_s.delete_prefix("[").delete_suffix("]"))
 
       published_ports.map { |host_port, container_port, protocol| [ "#{container_port}/#{protocol}", host_ip, host_port.to_s ] }
     end.sort

@@ -160,6 +160,13 @@ class ConfigurationProxyRunTest < ActiveSupport::TestCase
     assert_equal [], run_config("publish" => false).port_bindings
   end
 
+  # Docker canonicalises the host IP it reports ("0:0:0:0:0:0:0:1" -> "::1",
+  # "FE80::1" -> "fe80::1"); compared verbatim, every reboot would rebuild.
+  test "port_bindings canonicalise the bind IPs the way docker reports them" do
+    assert_equal [ [ "443/tcp", "::1", "443" ], [ "443/tcp", "fe80::1", "443" ], [ "80/tcp", "::1", "80" ], [ "80/tcp", "fe80::1", "80" ] ],
+      run_config("bind_ips" => [ "0:0:0:0:0:0:0:1", "[FE80::1]" ]).port_bindings
+  end
+
   # The holder's ports were never part of the digest, so under port_holder a
   # port change (http3's UDP publish included) never even triggered a reboot.
   test "config_digest under port_holder changes with the ports the holder publishes" do
@@ -167,6 +174,8 @@ class ConfigurationProxyRunTest < ActiveSupport::TestCase
 
     assert_not_equal holder.config_digest, run_config("port_holder" => true, "https_port" => 8443).config_digest
     assert_not_equal holder.config_digest, run_config("port_holder" => true, "bind_ips" => [ "127.0.0.1" ]).config_digest
+    assert_not_equal holder.config_digest, run_config("port_holder" => true, "http_port" => 8080).config_digest
+    assert_not_equal holder.config_digest, run_config("port_holder" => true, "http3" => true).config_digest
   end
 
   test "an advertised HTTP/3 port is flagged only when http3 is on and https_port is not 443" do
