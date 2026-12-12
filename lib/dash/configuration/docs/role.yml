@@ -118,11 +118,11 @@ servers:
     # a `headroom` that leaves room for each other.
     #
     # `dash scale workers <role> <count>` changes the count of the running containers with
-    # the app server's own signals (`signals/up` and `signals/down`, `docker kill --signal`),
-    # without a second container, after checking the added workers fit what the host has
-    # free. It records the count on each host, and every later deploy boots with it,
-    # clamped to `min`, `max` and the fit; `dash scale workers <role> auto` forgets it, so
-    # deploys size each host afresh. `signals: false` re-boots each host's containers at the
+    # the app server's own signals (`signals/up` and `signals/down`, sent to `master`; KILL
+    # and STOP are refused, since no process can catch them), without a second container,
+    # after checking the added workers fit what the host has free. It records the count on
+    # each host, and every later deploy boots with it, clamped to `min`, `max` and the fit;
+    # `dash scale workers <role> auto` forgets it, so deploys size each host afresh. `signals: false` re-boots each host's containers at the
     # running version instead, one host at a time; so does a container that does not answer.
     # `process_pattern` is how dash counts live workers in `docker top`, and `master` is the
     # process the signals go to. `auto` (the default) reads PID 1's name inside the
