@@ -19,6 +19,16 @@ class Dash::Configuration::Role::Workers
 
   DEFAULT_SIGNALS = { "up" => "TTIN", "down" => "TTOU" }
 
+  # The Linux numbers of the signals docker can send, for reading a process's SigCgt mask
+  # inside the container: dash's `kill -l` cannot turn a name into a number.
+  LINUX_SIGNAL_NUMBERS = {
+    "HUP" => 1, "INT" => 2, "QUIT" => 3, "ILL" => 4, "TRAP" => 5, "ABRT" => 6, "IOT" => 6, "BUS" => 7,
+    "FPE" => 8, "KILL" => 9, "USR1" => 10, "SEGV" => 11, "USR2" => 12, "PIPE" => 13, "ALRM" => 14,
+    "TERM" => 15, "STKFLT" => 16, "CHLD" => 17, "CONT" => 18, "STOP" => 19, "TSTP" => 20, "TTIN" => 21,
+    "TTOU" => 22, "URG" => 23, "XCPU" => 24, "XFSZ" => 25, "VTALRM" => 26, "PROF" => 27, "WINCH" => 28,
+    "IO" => 29, "POLL" => 29, "PWR" => 30, "SYS" => 31
+  }
+
   attr_reader :env, :per_cpu, :memory, :base_memory, :headroom, :min, :max, :process_pattern, :master, :context
 
   def initialize(workers_config:, context:)

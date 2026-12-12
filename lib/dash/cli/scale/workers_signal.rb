@@ -77,17 +77,18 @@ class Dash::Cli::Scale::WorkersSignal
         "; if PID 1 is a supervisor (the image's CMD runs Thruster or tini), set workers/master: auto"
       when "auto"
         supervisors = Dash::Configuration::Role::Workers::SUPERVISORS.to_sentence(two_words_connector: " or ", last_word_connector: " or ")
-        "; if PID 1 is a supervisor other than #{supervisors}, set workers/master: child"
+        "; if the app server is the direct child of a PID 1 other than #{supervisors}, set workers/master: child"
       end
     end
 
-    # A signal that cannot be delivered (the container is gone, or `master: child` or
-    # `auto` found no child of a supervisor) leaves the host to a re-boot.
+    # A signal that cannot be delivered (the container is gone, the image has no sh, or
+    # `master: child` or `auto` found no child of a supervisor or a process that does not
+    # catch it) leaves the host to a re-boot.
     def send_signals(sshkit, app, host, container, signal, times)
       times.times { sshkit.execute(*app.signal_master(signal, container: container)) }
       true
     rescue SSHKit::Command::Failed => e
-      sshkit.warn "Could not send #{signal} to #{container} on #{host}: #{e.message.strip}"
+      sshkit.warn "Could not send #{signal} to #{container} on #{host}: #{e.message.strip}#{"; if the image has no sh, set workers/master: pid1" unless role.workers.master == "pid1"}"
       false
     end
 end

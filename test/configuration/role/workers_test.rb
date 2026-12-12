@@ -91,6 +91,14 @@ class ConfigurationRoleWorkersTest < ActiveSupport::TestCase
     assert_equal "auto", workers_with("master" => "auto").master
   end
 
+  test "every signal docker can send has its Linux number, for the SigCgt check inside the container" do
+    numbers = Dash::Configuration::Role::Workers::LINUX_SIGNAL_NUMBERS
+
+    assert_equal Dash::Configuration::Role::Drain::SIGNALS.sort, numbers.keys.sort
+    assert_equal [ 10, 21, 22 ], numbers.values_at("USR1", "TTIN", "TTOU")
+    assert numbers.values.all? { |number| number.between?(1, 31) }
+  end
+
   test "docker-init, which docker run --init makes PID 1, is a supervisor" do
     assert_includes Dash::Configuration::Role::Workers::SUPERVISORS, "docker-init"
   end

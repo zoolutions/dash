@@ -154,7 +154,8 @@ class CliScaleWorkersTest < CliTestCase
       .raises(SSHKit::Command::Failed.new("No such container: app-web-123"))
 
     run_command("workers", "web", "3").tap do |output|
-      assert_match "Could not send TTIN to app-web-123 on 1.1.1.1: No such container: app-web-123", output
+      assert_match "Could not send TTIN to app-web-123 on 1.1.1.1: No such container: app-web-123; " \
+        "if the image has no sh, set workers/master: pid1", output
       assert_match '--env WEB_CONCURRENCY="3"', output
     end
   end
@@ -323,7 +324,7 @@ class CliScaleWorkersTest < CliTestCase
     stub_wait "app-web-123", reached: 2
     stub_web_boot_state
 
-    assert_match "if PID 1 is a supervisor other than thrust, thruster, tini, dumb-init or docker-init, set workers/master: child", run_command("workers", "web", "4")
+    assert_match "if the app server is the direct child of a PID 1 other than thrust, thruster, tini, dumb-init or docker-init, set workers/master: child", run_command("workers", "web", "4")
   end
 
   test "a PID 1 master is signalled with docker kill, and one that ignores the signal is pointed at master: auto" do
@@ -437,7 +438,7 @@ class CliScaleWorkersTest < CliTestCase
   private
     # The worker signals the output shows going to `container` with `master: auto`, the default.
     def signals_sent(output, signal, container = '\\S+')
-      output.scan(/docker exec #{container} sh -c '[^\n]*kill -s #{signal} \$p'/).size
+      output.scan(/docker exec #{container} sh -c '[^\n]*kill -s #{signal} \$t'/).size
     end
 
     def run_command(*command, config: :with_workers)

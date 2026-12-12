@@ -95,9 +95,14 @@ class CommandsAppWorkersTest < ActiveSupport::TestCase
     assert command.start_with?("docker exec app-thrust-123 sh -c '"), command
     assert_match "sort -n", command
     assert_match "^PPid:[[:space:]]+1$", command
-    assert_match "kill -s TTOU $c", command
+    assert_match "t=$c;", command
+    assert_match "SigCgt", command
+    assert_match "$(( 0x$m >> 21 & 1 ))", command
+    assert_match "does not catch TTOU", command
+    assert_match "kill -s TTOU $t", command
     assert_match "no child of PID 1 to signal", command
-    assert_no_match "/comm", command
+    assert_no_match "docker-init", command
+    assert_not_includes command.delete_prefix("docker exec app-thrust-123 sh -c '").delete_suffix("'"), "'", "a quote would be rewritten by Base#shell"
   end
 
   test "signal_master with master: auto goes down from PID 1 past every supervisor in one docker exec" do
@@ -109,8 +114,11 @@ class CommandsAppWorkersTest < ActiveSupport::TestCase
     assert_match "tr \"\\000\" \"\\n\" < /proc/$p/cmdline", command
     assert_match "case \"$n\" in thrust|thruster|tini|dumb-init|docker-init) ;;", command
     assert_match "^PPid:[[:space:]]+$p$", command
-    assert_match "kill -s TTIN $p", command
+    assert_match "t=$p;", command
+    assert_match "$(( 0x$m >> 20 & 1 ))", command
+    assert_match "kill -s TTIN $t", command
     assert_equal 1, command.scan("docker ").size, command
+    assert_not_includes command.delete_prefix("docker exec app-web-123 sh -c '").delete_suffix("'"), "'", "a quote would be rewritten by Base#shell"
   end
 
   test "wait_for_workers waits on the host until the count matches, then prints it" do
