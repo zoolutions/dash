@@ -246,6 +246,15 @@ class CliAutoscaleTest < CliTestCase
     assert_match "  workers_step: 1", output
   end
 
+  test "explain gives a worker step's unit" do
+    Dash::Autoscale::Observation.stubs(:take).returns(Dash::Autoscale::Observation.new(role: nil, current: 1,
+      workers: { "1.1.1.1" => { live: [ 2 ], base: 2, ceiling: 5, room: nil } }))
+    Dash::Autoscale::Reader.any_instance.stubs(:read).returns([ Dash::Autoscale::Sample.new(value: 80, at: Time.now.utc), [] ])
+    Dash::Autoscale::RoleState.any_instance.stubs(:breach).returns(above_since: Time.now.utc - 3600, below_since: nil)
+
+    assert_match "web: scale_out_workers 2 -> 3 workers per container (above_threshold, workers_below_ceiling)", run_command("explain", "web", config: :with_scale_workers)
+  end
+
   test "history names a worker step's hosts" do
     stub_state "tail -n 50", { "at" => "2026-10-14T20:00:00Z", "role" => "web", "action" => "scale_out_workers", "from" => 2, "to" => 3,
       "reasons" => [ "above_threshold", "workers_below_ceiling" ], "inputs" => { "workers_targets" => { "1.1.1.1" => 3 } } }.to_json

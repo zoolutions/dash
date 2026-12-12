@@ -70,6 +70,35 @@ class AutoscaleControllerWorkersTest < DiagnosticsTestCase
     assert_equal [ "hold", 2, 2, [ "action_failed" ] ], [ decision.action, decision.from, decision.to, decision.reasons ]
     assert_equal({ action: "scale_out_workers", to: 3, workers: { "1.1.1.1" => 3 } }, decision.inputs[:attempted])
     assert_match "did not reach 3 workers", decision.error
+    assert_equal (NOW + 30).iso8601, @store.state.dig("roles", "web", "last_scale_out_at"),
+      "signals may have gone out, so the cooldown starts: the next tick must not step again from a half-changed count"
+  end
+
+  test "after a failed worker step the next tick holds for cooldown/up instead of stepping again" do
+    observe current: 2, workers: { "1.1.1.1" => host([ 2, 2 ], ceiling: 5) }
+    @cli.on_scale_workers = ->(*) { raise Dash::Cli::BootError, "web did not reach 3 workers per container on 1.1.1.1" }
+    @reader.value = 80
+
+    controller = start
+    tick(controller, NOW)
+    tick(controller, NOW + 30)
+    observe current: 2, workers: { "1.1.1.1" => host([ 3, 2 ], ceiling: 5) }
+    @cli.on_scale_workers = nil
+
+    assert_equal [ "cooldown" ], tick(controller, NOW + 40).first.reasons
+    assert_equal 1, @cli.worker_steps.size
+  end
+
+  test "a worker step that could not take the deploy lock sent nothing, so it starts no cooldown" do
+    observe current: 2, workers: { "1.1.1.1" => host([ 2, 2 ], ceiling: 5) }
+    @cli.on_scale_workers = ->(*) { raise Dash::Cli::LockError, "Deploy lock held" }
+    @reader.value = 80
+
+    controller = start
+    tick(controller, NOW)
+    decision = tick(controller, NOW + 30).first
+
+    assert_equal [ "lock_busy" ], decision.reasons
     assert_nil @store.state.dig("roles", "web", "last_scale_out_at")
   end
 

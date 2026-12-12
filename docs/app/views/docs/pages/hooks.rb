@@ -27,8 +27,8 @@ class Views::Docs::Pages::Hooks < DocsUI::Page
     [ "post-scale-out", "after the new containers are ready (a joined member of a proxied role is in the load balancer)", "scale set", "", "dash" ],
     [ "pre-scale-in", "before `dash scale set` removes containers of a role, or a pool member leaves it", "scale set", "", "dash" ],
     [ "post-scale-in", "after they are stopped (drained first, when the proxy or `drain` applies) and a leaving member is powered off", "scale set", "", "dash" ],
-    [ "pre-scale-workers", "before `dash scale workers` changes the worker count of a role's containers", "scale workers", "", "dash" ],
-    [ "post-scale-workers", "after every container runs the new count, by signal or by re-boot", "scale workers", "", "dash" ],
+    [ "pre-scale-workers", "before `dash scale workers` (or the autoscaler's worker step) changes the worker count of a role's containers", "scale workers, autoscale run", "", "dash" ],
+    [ "post-scale-workers", "after every container runs the new count, by signal or by re-boot", "scale workers, autoscale run", "", "dash" ],
     [ "docker-setup", "after Docker is confirmed installed on every host", "server bootstrap, setup", "", "" ]
   ].freeze
 
@@ -85,7 +85,10 @@ class Views::Docs::Pages::Hooks < DocsUI::Page
 
         `pre-scale-workers` and `post-scale-workers` wrap `dash scale workers`:
         `DASH_HOSTS` is the hosts running the role and `DASH_WORKERS` the worker
-        count every container runs afterwards.
+        count every container runs afterwards. They also wrap each worker step of
+        `dash autoscale run`, once per distinct count, with `DASH_HOSTS` the hosts
+        going to it; a step that fails (a host that did not reach the count)
+        skips `post-scale-workers`.
 
         `pre-connect` runs before the first SSH connection of a command, so it
         fires for `dash app logs` as much as for `dash deploy`; use

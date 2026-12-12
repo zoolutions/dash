@@ -9,8 +9,10 @@
 # A worker ladder (Dash::Configuration::Role#workers_ladder?) also keeps, per host that runs
 # a container of it, what Dash::Autoscale::WorkerLadder climbs on - from the same read:
 # - live: each container's workers as `docker top` counts them, nil when it could not;
-# - base: the count a deploy computes there (CPUs × per_cpu, within the fit and the bounds);
-# - ceiling: workers max, or the overlap-aware fit when lower, never under base;
+# - base: the count a deploy computes there (CPUs × per_cpu, within the fit and the bounds),
+#   nil when its CPUs (or, with a memory budget, its memory) could not be read: a deploy
+#   would fall back to min, which is no base to scale in to;
+# - ceiling: workers max, or the overlap-aware fit when lower, never under base; nil with base;
 # - room: how many more workers its free memory holds now, nil when that is not checked.
 class Dash::Autoscale::Observation
   attr_reader :role, :current, :pool, :pool_error, :unreadable_baseline, :unreachable_members, :workers
@@ -34,9 +36,10 @@ class Dash::Autoscale::Observation
       next if replicas.empty?
 
       plan = plans.fetch(host)
-      base = plan[:computed]
+      sized = plan[:cpus] && (plan[:memory_bytes] || !role.workers.memory?)
+      base = plan[:computed] if sized
       [ host, { live: replicas.map { |replica| replica[:workers] }, base: base,
-        ceiling: [ [ role.workers.max, plan[:fit] ].compact.min, base ].max, room: plan[:growth_room] } ]
+        ceiling: ([ [ role.workers.max, plan[:fit] ].compact.min, base ].max if base), room: plan[:growth_room] } ]
     end.to_h
   end
 

@@ -82,14 +82,29 @@ class AutoscalePolicyWorkersTest < ActiveSupport::TestCase
     decision = above(current: 2, workers: { "1.1.1.3" => host(nil), "10.0.0.22" => host([ 2, 0 ]) })
 
     assert_equal [ "hold", [ "missing_data" ] ], [ decision.action, decision.reasons ]
-    assert_equal "the workers of payments on 1.1.1.3, 10.0.0.22 could not be counted", decision.error
+    assert_equal "the workers of payments on 1.1.1.3, 10.0.0.22 could not be read (a worker count, the CPUs or the memory)", decision.error
   end
 
   test "no worker reading at all holds with missing_data too" do
     decision = above(current: 2, workers: nil)
 
     assert_equal [ "hold", [ "missing_data" ] ], [ decision.action, decision.reasons ]
-    assert_equal "the workers of payments could not be counted", decision.error
+    assert_equal "the workers of payments could not be read (a worker count, the CPUs or the memory)", decision.error
+  end
+
+  test "a host whose CPUs were not read has no base: the role holds rather than size it down to min" do
+    decision = below(current: 1, workers: { "1.1.1.3" => host([ 4 ], base: nil, ceiling: nil) })
+
+    assert_equal [ "hold", [ "missing_data" ] ], [ decision.action, decision.reasons ]
+  end
+
+  test "on a multi-host step the headline spans every host: lowest to highest out, highest to lowest in" do
+    out = above(current: 2, workers: { "1.1.1.3" => host([ 3 ], ceiling: 5), "10.0.0.22" => host([ 2 ], ceiling: 5) })
+    assert_equal [ 2, 4 ], [ out.from, out.to ]
+
+    down = below(current: 1, workers: { "1.1.1.3" => host([ 4 ], base: 2), "10.0.0.22" => host([ 3 ], base: 2) })
+    assert_equal [ "scale_in_workers", 4, 2 ], tuple(down).first(3)
+    assert_match "workers_above_base: 1.1.1.3 4 -> 3, base 2; 10.0.0.22 3 -> 2, base 2", down.summary
   end
 
   test "below the band, containers above the floor go first" do

@@ -144,12 +144,14 @@ class Dash::Autoscale::Policy
       end
     end
 
-    # A worker action: `from` and `to` count workers per container, the lowest the moving
-    # hosts run and the highest they go to; each host's own target is in `workers_targets`.
+    # A worker action: `from` and `to` count workers per container across the moving hosts,
+    # the lowest they run to the highest they go to on scale-out, the highest to the lowest
+    # on scale-in; each host's own target is in `workers_targets`.
     def workers_decision(action, targets, reasons:, **extra)
-      live = targets.keys.map { |host| action == "scale_out_workers" ? @workers[host][:live].max : @workers[host][:live].min }
+      live = targets.keys.flat_map { |host| @workers[host][:live] }
+      from, to = action == "scale_out_workers" ? [ live.min, targets.values.max ] : [ live.max, targets.values.min ]
 
-      Dash::Autoscale::Decision.new(role: role.name.to_s, action: action, from: live.min, to: targets.values.max, reasons: reasons,
+      Dash::Autoscale::Decision.new(role: role.name.to_s, action: action, from: from, to: to, reasons: reasons,
         inputs: inputs.merge(workers_targets: targets, **extra.compact), at: now)
     end
 
@@ -166,9 +168,9 @@ class Dash::Autoscale::Policy
     # Why a worker ladder's counts cannot be used this tick, or nil.
     def unread_workers
       return unless role.workers_ladder?
-      return "the workers of #{role} could not be counted" if @workers.nil?
+      return "the workers of #{role} could not be read (a worker count, the CPUs or the memory)" if @workers.nil?
 
-      "the workers of #{role} on #{ladder.unread.join(", ")} could not be counted" if ladder.unread.any?
+      "the workers of #{role} on #{ladder.unread.join(", ")} could not be read (a worker count, the CPUs or the memory)" if ladder.unread.any?
     end
 
     # A step up, never above max, landing on a count the hosts can split: the nearest one

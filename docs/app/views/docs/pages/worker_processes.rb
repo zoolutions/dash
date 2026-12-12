@@ -185,10 +185,15 @@ class Views::Docs::Pages::WorkerProcesses < DocsUI::Page
         - **No re-boot.** The controller signals only. A host that does not
           reach the count within 30 seconds fails the step (`action_failed`,
           naming the host): a re-boot would bring back the overlap the ladder
-          avoids.
+          avoids. The cooldown starts anyway, since some workers may have
+          changed, so the next tick never steps again from a half-changed count.
+        - **Uneven containers.** Every container of a host goes to one count, so
+          a host left with different counts by a failed step moves toward one:
+          its lowest up on scale-out, its highest down on scale-in.
 
         Both rungs share the band, the guards, the cooldowns, the warmup and the
-        decision log. Workers that cannot be counted hold the role
+        decision log. Workers that cannot be counted, or a host whose CPUs or
+        memory cannot be read (so it has no base or ceiling), hold the role
         (`missing_data`). The controller owns the count: a manual
         `dash scale workers` lasts until its next tick, unless the role is
         paused. A ladder role must set `workers/max`, and must not set the

@@ -99,10 +99,10 @@ Dash::Autoscale::Decision = Struct.new(:role, :action, :from, :to, :reasons, :in
       when "held_by_guard"
         "#{reason}: #{inputs[:held_by]}"
       when "workers_below_ceiling"
-        moves = steps { |host, target| "#{host} #{live(host).max} -> #{target} of #{inputs.dig(:workers, host, :ceiling)}" }
+        moves = steps { |host, target| "#{host} #{live(host).min} -> #{target} of #{inputs.dig(:workers, host, :ceiling)}" }
         "#{reason}: #{[ *moves, *refusals ].join("; ")}"
       when "workers_above_base"
-        "#{reason}: #{steps { |host, target| "#{host} #{live(host).min} -> #{target}, base #{inputs.dig(:workers, host, :base)}" }.join("; ")}"
+        "#{reason}: #{steps { |host, target| "#{host} #{live(host).max} -> #{target}, base #{inputs.dig(:workers, host, :base)}" }.join("; ")}"
       else
         error ? "#{reason}: #{error}" : reason
       end

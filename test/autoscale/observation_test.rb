@@ -81,6 +81,16 @@ class AutoscaleObservationTest < DiagnosticsTestCase
     assert_equal [ nil ], Dash::Autoscale::Observation.take(DASH.config.role(:web)).workers.dig("1.1.1.1", :live)
   end
 
+  test "a host whose CPUs or memory could not be read has no base or ceiling, so the policy holds instead of sizing it to min" do
+    configure :deploy_with_scale_workers
+    Dash::Autoscale::Pool.any_instance.stubs(:members_for).returns([])
+    stub_capture "1.1.1.1", "{{.Names}}\\t{{.Status}}", "app-web-123\tUp\n"
+    marker = Dash::Commands::App::WORKER_CONTAINER_MARKER
+    stub_capture "1.1.1.1", "docker top", [ "", "#{marker} app-web-123\nPID COMMAND\n1 master\n2 cluster worker 1", "", "", "", "", "", "" ].join("\n#{Dash::Commands::App::BOOT_STATE_SEPARATOR}\n")
+
+    assert_equal({ live: [ 1 ], base: nil, ceiling: nil, room: nil }, Dash::Autoscale::Observation.take(DASH.config.role(:web)).workers["1.1.1.1"])
+  end
+
   test "a role that is no worker ladder carries no workers" do
     stub_capture "1.1.1.2", "{{.Names}}\\t{{.Status}}", "app-payments-123\tUp\n"
     stub_capture "10.0.0.22", "{{.Names}}\\t{{.Status}}", ""

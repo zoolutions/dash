@@ -241,7 +241,8 @@ class Dash::Cli::Autoscale < Dash::Cli::Base
 
     def print_explain(explain)
       decision = explain[:decision]
-      say "#{decision[:role]}: #{decision[:action]} #{decision[:from].inspect} -> #{decision[:to].inspect} (#{decision[:reasons].join(", ")})"
+      unit = " workers per container" if Dash::Autoscale::Decision::WORKER_ACTIONS.include?(decision[:action])
+      say "#{decision[:role]}: #{decision[:action]} #{decision[:from].inspect} -> #{decision[:to].inspect}#{unit} (#{decision[:reasons].join(", ")})"
       say "  not controlled: it has no scale/schedule or scale/signal, so dash autoscale run leaves it alone", :yellow unless explain[:controlled]
       say "  error: #{decision[:error]}", :red if decision[:error]
       say "  eligible at: #{decision[:eligible_at]}" if decision[:eligible_at]

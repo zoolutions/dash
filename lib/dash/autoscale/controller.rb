@@ -227,6 +227,10 @@ class Dash::Autoscale::Controller
     rescue Dash::Cli::LockError => e
       failed(decision, "lock_busy", e.message)
     rescue StandardError => e
+      # A worker step is relative to what runs: signals may have gone out to some hosts
+      # (or a worker still exits slowly), so the cooldown starts anyway, or the next tick
+      # would step again from a half-changed count.
+      entry.state.scaled(decision.action, now: @clock.call) if Dash::Autoscale::Decision::WORKER_ACTIONS.include?(decision.action)
       failed(decision, "action_failed", "#{e.class}: #{e.message}")
     end
 

@@ -14,9 +14,11 @@ class AutoscaleWorkerLadderTest < ActiveSupport::TestCase
     assert_equal({ "c" => 3 }, ladder.out_targets)
   end
 
-  test "a host whose containers run different counts steps from its highest, and only while it is below the ceiling" do
-    assert_equal({ "a" => 4 }, ladder({ "a" => host([ 2, 3 ], ceiling: 5) }).out_targets)
-    assert_equal({}, ladder({ "a" => host([ 2, 5 ], ceiling: 5) }).out_targets)
+  test "a host whose containers run different counts (a step that half failed) steps its lowest up, never one down" do
+    assert_equal({ "a" => 3 }, ladder({ "a" => host([ 2, 3 ], ceiling: 5) }).out_targets)
+    assert_equal({ "a" => 3 }, ladder({ "a" => host([ 2, 3 ], ceiling: 3) }).out_targets, "the container at 3 is not stranded below a ceiling of 3")
+    assert_equal({ "a" => 5 }, ladder({ "a" => host([ 2, 5 ], ceiling: 5) }).out_targets)
+    assert_equal({}, ladder({ "a" => host([ 2, 6 ], ceiling: 5) }).out_targets, "a container above the ceiling is never sent a worker away on scale-out")
   end
 
   test "a host without the free memory for the workers a step adds is refused, the others step" do
@@ -32,9 +34,10 @@ class AutoscaleWorkerLadderTest < ActiveSupport::TestCase
     assert_equal({ "a" => 2, "b" => 2 }, ladder.in_targets)
   end
 
-  test "a host whose containers run different counts steps down from its lowest, only while that is above base" do
-    assert_equal({ "a" => 3 }, ladder({ "a" => host([ 4, 5 ], base: 2) }).in_targets)
-    assert_equal({}, ladder({ "a" => host([ 2, 5 ], base: 2) }).in_targets)
+  test "a host whose containers run different counts steps its highest down, never one up past base" do
+    assert_equal({ "a" => 4 }, ladder({ "a" => host([ 4, 5 ], base: 2) }).in_targets)
+    assert_equal({ "a" => 2 }, ladder({ "a" => host([ 2, 3 ], base: 2) }).in_targets, "the container at 3 is not stranded above base")
+    assert_equal({ "a" => 2 }, ladder({ "a" => host([ 1, 3 ], base: 2) }).in_targets)
   end
 
   test "a host with a container whose workers could not be counted is unread; a host with no containers is left out" do
@@ -42,6 +45,13 @@ class AutoscaleWorkerLadderTest < ActiveSupport::TestCase
 
     assert_equal [ "a", "b" ], ladder.unread
     assert_equal({ "d" => 3 }, ladder.out_targets)
+  end
+
+  test "a host whose CPUs or memory could not be read has no base or ceiling: unread, never sized down to min" do
+    ladder = ladder({ "a" => host([ 3 ], base: nil, ceiling: nil), "b" => host([ 3 ]) })
+
+    assert_equal [ "a" ], ladder.unread
+    assert_equal({ "b" => 2 }, ladder.in_targets)
   end
 
   test "no hosts: nothing to step either way" do
