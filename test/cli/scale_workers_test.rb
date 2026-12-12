@@ -19,7 +19,7 @@ class CliScaleWorkersTest < CliTestCase
     stub_wait "app-web-123", reached: 4
 
     run_command("workers", "web", "4").tap do |output|
-      assert_equal 2, output.scan("docker kill --signal=TTIN app-web-123").size, output
+      assert_equal 2, signals_sent(output, "TTIN", "app-web-123"), output
       assert_no_match(/TTOU/, output)
       assert_no_match(/docker run/, output)
       assert_match "app-web-123 on 1.1.1.1: 2 → 4 workers", output
@@ -33,7 +33,7 @@ class CliScaleWorkersTest < CliTestCase
     stub_wait "app-web-123", reached: 1
 
     run_command("workers", "web", "1").tap do |output|
-      assert_equal 2, output.scan("docker kill --signal=TTOU app-web-123").size, output
+      assert_equal 2, signals_sent(output, "TTOU", "app-web-123"), output
       assert_no_match(/TTIN/, output)
     end
   end
@@ -43,7 +43,7 @@ class CliScaleWorkersTest < CliTestCase
     stub_processes "1.1.1.1", { "app-web-123" => 3 }
 
     run_command("workers", "web", "3").tap do |output|
-      assert_no_match(/docker kill/, output)
+      assert_no_match(/docker kill|docker exec app-web/, output)
       assert_no_match(/docker run/, output)
       assert_match "web now runs 3 workers per container", output
     end
@@ -139,7 +139,7 @@ class CliScaleWorkersTest < CliTestCase
 
     run_command("workers", "web", "3").tap do |output|
       assert_match "No process of app-web-123 on 1.1.1.1 matches \"cluster worker\", so its workers cannot be counted", output
-      assert_no_match(/docker kill/, output)
+      assert_no_match(/docker kill|docker exec app-web/, output)
       assert_match '--env WEB_CONCURRENCY="3"', output
     end
   end
@@ -148,9 +148,9 @@ class CliScaleWorkersTest < CliTestCase
     stub_running "1.1.1.1" => [ "app-web-123" ]
     stub_processes "1.1.1.1", { "app-web-123" => 2 }
     stub_web_boot_state
-    SSHKit::Backend::Abstract.any_instance.stubs(:execute).with { |*args| !args.join(" ").include?("docker kill --signal=TTIN") }
+    SSHKit::Backend::Abstract.any_instance.stubs(:execute).with { |*args| !args.join(" ").include?("kill -s TTIN") }
     SSHKit::Backend::Abstract.any_instance.stubs(:execute)
-      .with { |*args| args.join(" ").include?("docker kill --signal=TTIN") }
+      .with { |*args| args.join(" ").include?("kill -s TTIN") }
       .raises(SSHKit::Command::Failed.new("No such container: app-web-123"))
 
     run_command("workers", "web", "3").tap do |output|
@@ -267,7 +267,7 @@ class CliScaleWorkersTest < CliTestCase
   test "workers auto forgets the recorded count, so the next deploy sizes each host afresh" do
     run_command("workers", "web", "auto").tap do |output|
       assert_match "rm -f .dash/apps/app/workers/web", output
-      assert_no_match(/docker kill|docker run/, output)
+      assert_no_match(/docker kill|docker exec app-web|docker run/, output)
       assert_match "web's next deploy sizes the workers of 1.1.1.1 from its CPUs and memory", output
     end
   end
@@ -313,17 +313,40 @@ class CliScaleWorkersTest < CliTestCase
     run_command("workers", "web", "4", config: :with_workers_warn).tap do |output|
       assert_match "needs 1.8 GiB for 2 more workers", output
       assert_match "signalling anyway (boot/memory_check: warn)", output
-      assert_equal 2, output.scan("docker kill --signal=TTIN").size
+      assert_equal 2, signals_sent(output, "TTIN")
     end
   end
 
-  test "a PID 1 master that ignores the signal is pointed at master: child" do
+  test "an auto master that ignores the signal is pointed at master: child for a supervisor it does not know" do
     stub_running "1.1.1.1" => [ "app-web-123" ]
     stub_processes "1.1.1.1", { "app-web-123" => 2 }
     stub_wait "app-web-123", reached: 2
     stub_web_boot_state
 
-    assert_match "if PID 1 is a supervisor (the image's CMD runs Thruster or tini), set workers/master: child", run_command("workers", "web", "4")
+    assert_match "if PID 1 is a supervisor other than thrust, thruster, tini, dumb-init or docker-init, set workers/master: child", run_command("workers", "web", "4")
+  end
+
+  test "a PID 1 master is signalled with docker kill, and one that ignores the signal is pointed at master: auto" do
+    Dash::Configuration::Role::Workers.any_instance.stubs(:master).returns("pid1")
+    stub_running "1.1.1.1" => [ "app-web-123" ]
+    stub_processes "1.1.1.1", { "app-web-123" => 2 }
+    stub_wait "app-web-123", reached: 2
+    stub_web_boot_state
+
+    run_command("workers", "web", "4").tap do |output|
+      assert_equal 2, output.scan("docker kill --signal=TTIN app-web-123").size, output
+      assert_match "if PID 1 is a supervisor (the image's CMD runs Thruster or tini), set workers/master: auto", output
+    end
+  end
+
+  test "a child master that ignores the signal gets no hint" do
+    Dash::Configuration::Role::Workers.any_instance.stubs(:master).returns("child")
+    stub_running "1.1.1.1" => [ "app-web-123" ]
+    stub_processes "1.1.1.1", { "app-web-123" => 2 }
+    stub_wait "app-web-123", reached: 2
+    stub_web_boot_state
+
+    assert_no_match "set workers/master", run_command("workers", "web", "4")
   end
 
   test "workers takes the deploy lock" do
@@ -412,6 +435,11 @@ class CliScaleWorkersTest < CliTestCase
   end
 
   private
+    # The worker signals the output shows going to `container` with `master: auto`, the default.
+    def signals_sent(output, signal, container = '\\S+')
+      output.scan(/docker exec #{container} sh -c '[^\n]*kill -s #{signal} \$p'/).size
+    end
+
     def run_command(*command, config: :with_workers)
       stdouted { Dash::Cli::Scale.start([ *command, "-c", "test/fixtures/deploy_#{config}.yml" ]) }
     end

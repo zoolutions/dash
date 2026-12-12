@@ -185,19 +185,34 @@ class Dash::Commands::App < Dash::Commands::Base
     [ :cat, workers_record_path, "2>", "/dev/null" ]
   end
 
-  # Sends a `workers/signals` signal to the app server's master: PID 1 with `docker kill`,
-  # or with `master: child` the oldest child of PID 1, found through /proc inside the
-  # container so the image needs no procps.
+  # Sends a `workers/signals` signal to the app server's master. `master: pid1` sends it to
+  # PID 1 with `docker kill`; `master: child` to the oldest child of PID 1; `master: auto`
+  # reads PID 1's name and, while it names a supervisor (Thruster, tini, docker-init), goes
+  # down to the oldest child, then signals the process it stopped at. Both walk /proc inside
+  # the container in one `docker exec`, so the image needs sh but no procps.
   def signal_master(signal, container:)
-    if role.workers.master == "child"
+    case role.workers.master
+    when "pid1"
+      docker :kill, "--signal=#{signal}", container
+    when "child"
       docker :exec, container, *shell([
-        "for p in $(ls /proc | grep -E \"^[0-9]+$\" | sort -n); do",
-        "if grep -qE \"^PPid:[[:space:]]+1$\" /proc/$p/status 2>/dev/null; then kill -s #{signal} $p; exit $?; fi;",
-        "done;",
-        "echo \"no child of PID 1 to signal\" 1>&2; exit 1"
+        oldest_child_of("1"),
+        "if [ -z \"$c\" ]; then echo \"no child of PID 1 to signal\" 1>&2; exit 1; fi;",
+        "kill -s #{signal} $c"
       ])
     else
-      docker :kill, "--signal=#{signal}", container
+      docker :exec, container, *shell([
+        "p=1;",
+        "while true; do",
+        "n=$(cat /proc/$p/comm 2>/dev/null);",
+        "if [ -z \"$n\" ]; then n=$(tr \"\\000\" \"\\n\" < /proc/$p/cmdline 2>/dev/null | head -n 1); n=${n##*/}; fi;",
+        "case \"$n\" in #{Dash::Configuration::Role::Workers::SUPERVISORS.map(&:shellescape).join("|")}) ;; *) break;; esac;",
+        oldest_child_of("$p"),
+        "if [ -z \"$c\" ]; then echo \"no child of $n (PID $p) to signal\" 1>&2; exit 1; fi;",
+        "p=$c;",
+        "done;",
+        "kill -s #{signal} $p"
+      ])
     end
   end
 
@@ -321,6 +336,17 @@ class Dash::Commands::App < Dash::Commands::Base
   end
 
   private
+    # Sets `c` to the lowest PID whose parent is `parent` (a PID or a shell variable), or to
+    # nothing: the oldest child, as PIDs count up from the container's start.
+    def oldest_child_of(parent)
+      [
+        "c=;",
+        "for q in $(ls /proc | grep -E \"^[0-9]+$\" | sort -n); do",
+        "if grep -qE \"^PPid:[[:space:]]+#{parent}$\" /proc/$q/status 2>/dev/null; then c=$q; break; fi;",
+        "done;"
+      ]
+    end
+
     # The one `docker ps` both #active_containers and #replica_status ask: every running
     # container of the role, whatever its slot.
     def active_containers_ps(format:)

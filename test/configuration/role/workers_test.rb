@@ -34,7 +34,7 @@ class ConfigurationRoleWorkersTest < ActiveSupport::TestCase
     assert_equal "TTOU", workers.signal_down
     assert workers.signals?
     assert_equal "cluster worker", workers.process_pattern
-    assert_equal "pid1", workers.master
+    assert_equal "auto", workers.master
   end
 
   test "reads every key" do
@@ -74,19 +74,25 @@ class ConfigurationRoleWorkersTest < ActiveSupport::TestCase
     assert_nil workers.signal_up
   end
 
-  test "master defaults to the child of PID 1 when cmd starts with a known supervisor" do
-    @deploy[:servers]["web"]["cmd"] = "./bin/thrust ./bin/rails server"
-    assert_equal "child", workers_with({}).master
+  test "master defaults to auto whatever cmd starts with, since the image's CMD may wrap it" do
+    assert_equal "auto", workers_with({}).master
 
-    @deploy[:servers]["web"]["cmd"] = "tini -- puma"
-    assert_equal "child", workers_with({}).master
+    @deploy[:servers]["web"]["cmd"] = "./bin/thrust ./bin/rails server"
+    assert_equal "auto", workers_with({}).master
 
     @deploy[:servers]["web"]["cmd"] = "bundle exec puma"
-    assert_equal "pid1", workers_with({}).master
+    assert_equal "auto", workers_with({}).master
+  end
 
-    # foreman and overmind put a shell or tmux between PID 1 and the app server.
-    @deploy[:servers]["web"]["cmd"] = "foreman start"
-    assert_equal "pid1", workers_with({}).master
+  test "an explicit master is kept" do
+    @deploy[:servers]["web"]["cmd"] = "./bin/thrust ./bin/rails server"
+    assert_equal "pid1", workers_with("master" => "pid1").master
+    assert_equal "child", workers_with("master" => "child").master
+    assert_equal "auto", workers_with("master" => "auto").master
+  end
+
+  test "docker-init, which docker run --init makes PID 1, is a supervisor" do
+    assert_includes Dash::Configuration::Role::Workers::SUPERVISORS, "docker-init"
   end
 
   test "the CPU count is the online CPUs times per_cpu, rounded down" do
@@ -178,7 +184,7 @@ class ConfigurationRoleWorkersTest < ActiveSupport::TestCase
       { "env" => "WEB CONCURRENCY" } => "servers/web/workers/env: WEB CONCURRENCY is not an environment variable name",
       { "signals" => { "up" => "NOPE" } } => "servers/web/workers/signals/up: NOPE is not a signal docker can send",
       { "signals" => true } => "servers/web/workers/signals: should be a hash with up and down, or false",
-      { "master" => "init" } => "servers/web/workers/master: must be pid1 or child",
+      { "master" => "bogus" } => "servers/web/workers/master: must be pid1, child or auto",
       { "process_pattern" => "" } => "servers/web/workers/process_pattern: must not be empty",
       { "overlap" => "yes" } => "servers/web/workers/overlap: should be a boolean"
     }.each do |config, message|
