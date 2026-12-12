@@ -256,9 +256,13 @@ class Dash::Cli::Autoscale < Dash::Cli::Base
       return say("  workers: could not be counted", :yellow) if workers.nil?
 
       workers.each do |host, read|
-        live = read[:live].to_a.map { |count| count || "?" }.join(", ")
-        room = ", room for #{read[:room]} more" unless read[:room].nil?
-        say "  workers on #{host}: #{live.presence || "no container"} per container (base #{read[:base]}, ceiling #{read[:ceiling]}#{room})"
+        live = read[:live].to_a
+        if live.empty? || !live.all?(Integer) || read[:base].nil? || read[:ceiling].nil?
+          say "  workers on #{host}: could not be read (a worker count, the CPUs or the memory), so the role holds", :yellow
+        else
+          room = ", room for #{read[:room]} more" unless read[:room].nil?
+          say "  workers on #{host}: #{live.join(", ")} per container (base #{read[:base]}, ceiling #{read[:ceiling]}#{room})"
+        end
       end
     end
 

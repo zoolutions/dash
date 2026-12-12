@@ -285,14 +285,17 @@ servers:
       # first: above the band it raises the workers of each container by `workers/step` on
       # every host below its ceiling (`scale_out_workers`), and adds containers only once
       # every host is at it. The ceiling is `workers/max`, or the overlap-aware fit when
-      # lower. Below the band it takes containers away down to the floor first, then workers
-      # down to the count a deploy computes on each host (`scale_in_workers`). Both rungs
-      # share the band, `hold_when`, the cooldowns and the warmup. A host whose free memory
-      # does not hold the workers a step adds stays at its count; the controller signals and
-      # never re-boots, so a host that does not reach the count fails the step and the
-      # cooldown starts anyway; on a step down that host's record goes. `workers/signals: false` keeps a role
-      # with `workers:` scaling by containers only. Workers that cannot be counted, or a host whose CPUs or memory
-      # cannot be read, hold the role (`missing_data`). See the worker processes page.
+      # lower, and never below the count a deploy computes on the host (its base). Below
+      # the band it takes containers away down to the floor first, then workers down to each
+      # host's base (`scale_in_workers`). Both rungs share the band, `hold_when`, the
+      # cooldowns and the warmup. With `workers/memory` set (and `boot/memory_check` not
+      # warn), a host whose free memory does not hold the workers a step adds stays at its
+      # count. The controller signals and never re-boots, so a host that does not reach the
+      # count fails the step and the cooldown starts anyway; on a step down that host's
+      # record goes. `workers/signals: false` keeps a role with `workers:` scaling by
+      # containers only. Workers that cannot be counted, or a host whose CPUs (or memory,
+      # with `workers/memory` set) cannot be read, hold the role (`missing_data`). See the
+      # worker processes page.
       #
       # `source` is one of:
       #

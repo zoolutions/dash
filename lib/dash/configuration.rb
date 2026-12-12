@@ -630,7 +630,8 @@ class Dash::Configuration
       roles.select(&:workers_ladder?).each do |role|
         raise Dash::ConfigurationError, "servers/#{role.name}/workers/max: is required when scale/signal drives workers" if role.workers.max.nil?
 
-        if role.baseline_hosts.any? { |host| role.hand_set_workers(host) }
+        # nil: the env a pool member boots with, for a role whose hosts may all come from the pool
+        if [ nil, *role.baseline_hosts ].any? { |host| role.hand_set_workers(host) }
           raise Dash::ConfigurationError, "servers/#{role.name}/env: remove #{role.workers.env} from env; workers: sizes it"
         end
       end

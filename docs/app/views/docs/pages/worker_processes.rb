@@ -170,18 +170,23 @@ class Views::Docs::Pages::WorkerProcesses < DocsUI::Page
           ceiling steps up by `workers/step` (default 1). The ceiling is
           `workers/max`, or the overlap-aware fit when lower, so the ladder
           never records a count a deploy cannot boot next to the old container.
+          It is never below the host's base, the count a deploy boots anyway: a
+          host whose fit is under its base has no worker rung to climb.
           Containers (and pool members) are added only once every host is at
           its ceiling (`workers_at_ceiling`).
         - **Scale-in, in reverse.** Below the band for `down/for`, outside
           `cooldown/down`, containers go first, down to the floor; then each
           host above its base (the count a deploy computes there) steps down by
           `workers/step`. A host back at its base forgets its record, so deploys
-          size it afresh.
-        - **Memory.** Before a step, the workers it adds must fit what the host
-          has free now, as `dash scale workers` checks. A host that lacks it
-          stays at its count while the others step; when every host below its
-          ceiling lacks it, the role holds (`workers_below_ceiling`, naming the
-          hosts) rather than add containers.
+          size it afresh (when removing the record fails, dash warns and the
+          next deploy boots the recorded count).
+        - **Memory.** With `workers/memory` set, the workers a step adds must
+          fit what the host has free now, as `dash scale workers` checks;
+          `boot/memory_check: warn` skips this, as it does for a deploy. A host
+          that lacks it stays at its count while the others step; when every
+          host below its ceiling lacks it, the role holds
+          (`workers_below_ceiling`, naming the hosts) rather than add
+          containers.
         - **No re-boot.** The controller signals only. A host that does not
           reach the count within 30 seconds fails the step (`action_failed`,
           naming the host): a re-boot would bring back the overlap the ladder
@@ -189,17 +194,20 @@ class Views::Docs::Pages::WorkerProcesses < DocsUI::Page
           changed, so the next tick never steps again from a half-changed count.
           On a step down that host's record goes too (the slow worker still
           exits), so its next deploy sizes it afresh; a missed step up keeps the
-          record of what ran before.
+          record of what ran before. When a record cannot be removed, dash warns
+          and the next deploy boots the recorded count.
         - **Uneven containers.** Every container of a host goes to one count, so
           a host left with different counts by a failed step moves toward one:
           its lowest up on scale-out, its highest down on scale-in.
 
         Both rungs share the band, the guards, the cooldowns, the warmup and the
-        decision log. Workers that cannot be counted, or a host whose CPUs or
-        memory cannot be read (so it has no base or ceiling), hold the role
-        (`missing_data`). The controller owns the count: a manual
-        `dash scale workers` lasts until its next tick, unless the role is
-        paused. A ladder role must set `workers/max`, and must not set the
+        decision log. Workers that cannot be counted, or a host whose CPUs (or
+        memory, with `workers/memory` set) cannot be read, so it has no base or
+        ceiling, hold the role (`missing_data`). The controller owns the count:
+        a manual `dash scale workers` stays until the controller's next step on
+        that host moves it, which waits on the band, the cooldowns and the
+        guards like any other step, and never comes while the role is paused.
+        A ladder role must set `workers/max`, and must not set the
         `workers/env` variable in `env`.
 
         **Upgrading.** A role that already has `workers:` and a `scale/signal`
@@ -208,8 +216,10 @@ class Views::Docs::Pages::WorkerProcesses < DocsUI::Page
         longer loads until you fix it. A role whose app server does not answer
         the signals (a supervisor at PID 1 that `master` cannot see past, a
         `process_pattern` that matches nothing) would hold at the worker rung
-        and never add containers: check it with `dash scale workers` first, or
-        set `workers/signals: false` to keep autoscaling by containers only.
+        and never add containers: check it with `dash scale workers` first (an
+        unanswered signal there falls back to a re-boot of that host, so run it
+        when a re-boot is acceptable), or set `workers/signals: false` to keep
+        autoscaling by containers only.
 
         The decisions are `scale_out_workers` and `scale_in_workers`, counted in
         workers per container with each host's target in

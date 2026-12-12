@@ -236,13 +236,17 @@ class CliAutoscaleTest < CliTestCase
 
   test "explain shows a worker ladder's hosts" do
     Dash::Autoscale::Observation.stubs(:take).returns(Dash::Autoscale::Observation.new(role: nil, current: 1,
-      workers: { "1.1.1.1" => { live: [ 2, nil ], base: 2, ceiling: 5, room: 3 } }))
+      workers: { "1.1.1.1" => { live: [ 2, 3 ], base: 2, ceiling: 5, room: 3 }, "1.1.1.2" => { live: [ 2, nil ], base: 2, ceiling: 5, room: 3 },
+        "1.1.1.3" => { live: [ 2 ], base: nil, ceiling: nil, room: nil } }))
     Dash::Autoscale::Reader.any_instance.stubs(:read).returns([ Dash::Autoscale::Sample.new(value: 80, at: Time.now.utc), [] ])
 
     output = run_command("explain", "web", config: :with_scale_workers)
 
     assert_match "web: hold 1 -> 1 (missing_data)", output
-    assert_match "  workers on 1.1.1.1: 2, ? per container (base 2, ceiling 5, room for 3 more)", output
+    assert_match "  workers on 1.1.1.1: 2, 3 per container (base 2, ceiling 5, room for 3 more)", output
+    assert_match "  workers on 1.1.1.2: could not be read (a worker count, the CPUs or the memory), so the role holds", output
+    assert_match "  workers on 1.1.1.3: could not be read (a worker count, the CPUs or the memory), so the role holds", output
+    assert_no_match "base ,", output
     assert_match "  workers_step: 1", output
   end
 

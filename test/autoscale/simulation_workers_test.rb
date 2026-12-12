@@ -44,6 +44,17 @@ class AutoscaleSimulationWorkersTest < ActiveSupport::TestCase
     assert_empty actions(result)
   end
 
+  test "a recorded host whose entry is not an object holds the replay instead of ending it" do
+    [ nil, "2", [ 2 ] ].each do |read|
+      result = replay(lines { |inputs| inputs["workers"]["1.1.1.1"] = read })
+
+      assert_empty actions(result), read.inspect
+    end
+
+    result = replay(lines { |inputs| inputs["workers"]["1.1.1.1"]["base"] = "2" })
+    assert_empty actions(result)
+  end
+
   test "a recorded worker step counts workers, never containers, in the recorded summary" do
     result = replay(lines do |inputs, decision, index|
       decision.merge!("action" => "scale_out_workers", "from" => 2, "to" => 3) if index == 1

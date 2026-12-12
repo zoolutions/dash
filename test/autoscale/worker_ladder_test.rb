@@ -48,9 +48,9 @@ class AutoscaleWorkerLadderTest < ActiveSupport::TestCase
   end
 
   test "a host whose CPUs or memory could not be read has no base or ceiling: unread, never sized down to min" do
-    ladder = ladder({ "a" => host([ 3 ], base: nil, ceiling: nil), "b" => host([ 3 ]) })
+    ladder = ladder({ "a" => host([ 3 ], base: nil, ceiling: nil), "b" => host([ 3 ]), "c" => host([ 3 ], base: nil), "d" => host([ 3 ], ceiling: nil) })
 
-    assert_equal [ "a" ], ladder.unread
+    assert_equal [ "a", "c", "d" ], ladder.unread
     assert_equal({ "b" => 2 }, ladder.in_targets)
   end
 

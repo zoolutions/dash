@@ -136,17 +136,20 @@ class Dash::Autoscale::Simulation
         end
 
         # The recorded hosts with the simulated workers per container. Nil (the policy holds)
-        # where the recording has a host whose workers could not be counted.
+        # where the recording has a host whose workers could not be counted, or whose entry
+        # is not an object or carries no whole base or ceiling.
         def workers(recorded)
           return {} unless recorded.is_a?(Hash)
 
           recorded.to_h do |host, read|
+            read = {} unless read.is_a?(Hash)
             live = read["live"]
             next [ host, read.transform_keys(&:to_sym) ] unless live.is_a?(Array) && live.any? && live.all? { |count| count.is_a?(Integer) && count.positive? }
 
             simulated = @workers[host] ||= live.max
             room = [ read["room"] - live.sum { |count| simulated - count }, 0 ].max if read["room"].is_a?(Integer)
-            [ host, { live: Array.new(live.size, simulated), base: read["base"], ceiling: read["ceiling"], room: room } ]
+            base, ceiling = read.values_at("base", "ceiling").map { |count| count if count.is_a?(Integer) }
+            [ host, { live: Array.new(live.size, simulated), base:, ceiling:, room: } ]
           end
         end
 

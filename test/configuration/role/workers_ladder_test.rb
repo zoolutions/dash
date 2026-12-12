@@ -67,8 +67,20 @@ class ConfigurationRoleWorkersLadderTest < ActiveSupport::TestCase
     assert_equal "servers/web/env: remove WEB_CONCURRENCY from env; workers: sizes it", error.message
   end
 
+  test "nor on a role whose hosts all come from the pool" do
+    api = { "hosts" => [], "proxy" => true, "workers" => @workers, "scale" => @scale }
+
+    error = assert_raises(Dash::ConfigurationError) { role(root_env: { "clear" => { "WEB_CONCURRENCY" => "2" } }, api:) }
+    assert_equal "servers/api/env: remove WEB_CONCURRENCY from env; workers: sizes it", error.message
+
+    error = assert_raises(Dash::ConfigurationError) { role(api: api.merge("env" => { "clear" => { "WEB_CONCURRENCY" => "2" } })) }
+    assert_equal "servers/api/env: remove WEB_CONCURRENCY from env; workers: sizes it", error.message
+
+    assert role(api:)
+  end
+
   private
-    def role(root_env: nil)
+    def role(root_env: nil, api: nil)
       web = { "hosts" => [ "1.1.1.1" ], "scale" => @scale }
       web["workers"] = @workers if @workers
       web["env"] = @env if @env
@@ -77,6 +89,7 @@ class ConfigurationRoleWorkersLadderTest < ActiveSupport::TestCase
         servers: { "web" => web }, proxy: { "host" => "app.example.com" },
         autoscale: { "provider" => { "upcloud" => { "username" => "u", "password" => "p" } } } }
       deploy[:env] = root_env if root_env
+      deploy.merge!(allow_empty_roles: true, servers: { "web" => { "hosts" => [ "1.1.1.1" ] }, "api" => api }) if api
 
       Dash::Configuration.new(deploy).role(:web)
     end
