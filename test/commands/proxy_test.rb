@@ -396,6 +396,9 @@ class CommandsProxyTest < ActiveSupport::TestCase
     assert_equal \
       "docker container ls --filter 'name=^dash-proxy-net$' --quiet",
       new_command.holder_container_id.join(" ")
+    assert_equal \
+      "docker container ls --all --filter 'name=^dash-proxy-net$' --quiet",
+      new_command.holder_container_id(only_running: false).join(" ")
   end
 
   test "disable_restart" do

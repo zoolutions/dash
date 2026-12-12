@@ -971,14 +971,15 @@ proxy:
 
     # HTTP/3
     #
-    # Offer HTTP/3 (QUIC) alongside HTTP/1.1 and HTTP/2. dash publishes the
-    # HTTPS port for UDP as well as TCP, on every bind IP, and the port holder
-    # publishes it when `port_holder` is on. A cloud firewall or security group
-    # must allow UDP on that port too.
+    # Offer HTTP/3 (QUIC) alongside HTTP/1.1 and HTTP/2. Unless `publish` is
+    # false, dash publishes the HTTPS port for UDP as well as TCP, on every bind
+    # IP (from the port holder when `port_holder` is on). A cloud firewall or
+    # security group must allow UDP on that port too.
     #
     # dash-proxy advertises HTTP/3 as `Alt-Svc: h3=":443"`, whatever
-    # `https_port` is, so clients must reach UDP 443. dash warns when
-    # `https_port` is not 443.
+    # `https_port` is, so clients need UDP 443: directly when `https_port` is
+    # 443, or through a load balancer forwarding UDP 443 to `https_port` when it
+    # is not. dash warns when `https_port` is not 443.
     #
     # PROXY protocol cannot carry UDP, so behind `proxy_protocol` HTTP/3 clients
     # lose their real address. dash-proxy warns about this at boot.

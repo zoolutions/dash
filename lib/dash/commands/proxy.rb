@@ -239,8 +239,8 @@ class Dash::Commands::Proxy < Dash::Commands::Base
     docker :container, :rm, "--force", proxy_run_config.holder_container_name
   end
 
-  def holder_container_id
-    container_id_for(container_name: proxy_run_config.holder_container_name, only_running: true)
+  def holder_container_id(only_running: true)
+    container_id_for(container_name: proxy_run_config.holder_container_name, only_running: only_running)
   end
 
   # Cancel the restart policy before draining: drain makes the proxy exit on

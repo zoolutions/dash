@@ -12,12 +12,17 @@ class Dash::Cli::Proxy::Holder
     @sshkit = sshkit
   end
 
-  # A holder exists, running or stopped, and publishes other ports than the
-  # configuration asks for. No holder inspects to nothing: not stale, there is
-  # simply none to replace.
+  # Running or stopped. `docker container ls --all` exits 0 whether or not it
+  # matched, so a daemon that cannot be asked raises instead of reading as
+  # "no holder".
+  def exists?
+    capture_with_info(*proxy.holder_container_id(only_running: false)).strip.present?
+  end
+
+  # Only for a holder known to exist: an inspect that fails raises, rather than
+  # reading as a holder whose ports match and keeping the stale ones.
   def stale?
-    output = capture_with_info(*proxy.holder_port_bindings, raise_on_non_zero_exit: false).strip
-    output.present? && Dash::Commands::Proxy::PortBindings.parse(output) != proxy.proxy_run_config.port_bindings
+    Dash::Commands::Proxy::PortBindings.parse(capture_with_info(*proxy.holder_port_bindings)) != proxy.proxy_run_config.port_bindings
   end
 
   private

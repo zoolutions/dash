@@ -58,7 +58,10 @@ class Dash::Cli::Proxy < Dash::Cli::Base
             # With no generation there is no drift, so the reboot path never
             # sees the holder: a stale one would come back publishing the old
             # ports. With a generation, the digest covers the holder's ports.
-            execute *proxy.remove_holder if !drift.container_exists? && Dash::Cli::Proxy::Holder.new(host, self).stale?
+            unless drift.container_exists?
+              holder = Dash::Cli::Proxy::Holder.new(host, self)
+              execute *proxy.remove_holder if holder.exists? && holder.stale?
+            end
             execute *proxy.start_holder_or_run
           end
           execute *proxy.start_or_run(digest: drift.expected_digest)
