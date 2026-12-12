@@ -1,0 +1,21 @@
+lib/dash/commands/app.rb
+  s_8776d71e71c279::t_46a8bf6ab3ad57 339-349
+test/commands/app_workers_test.rb
+  s_8776d71e71c279::t_48ca1de9d1f377 113
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "d7bc16c666f6c906812040562dc03205f0792ec8",
+  "prompts": {},
+  "sessions": {
+    "s_8776d71e71c279": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6d142ea4-1c94-4ad7-8fbc-d73423bfff1d",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "mhenrixon <mikael@mhenrixon.com>"
+    }
+  }
+}
