@@ -12,7 +12,7 @@
 class Dash::Cli::Scale::WorkersSignal
   DEFAULT_TIMEOUT = 30
 
-  attr_reader :role, :count, :timeout, :cli, :forget
+  attr_reader :role, :count, :timeout, :cli, :forget, :lowering
 
   def initialize(cli, role, count:, timeout:, forget: [])
     @cli = cli
@@ -20,9 +20,12 @@ class Dash::Cli::Scale::WorkersSignal
     @count = count
     @timeout = timeout
     @forget = forget
+    @lowering = []
+    @mutex = Mutex.new
   end
 
   # The hosts that did not reach the count, out of { host => { container => version } }.
+  # `lowering` then lists the hosts that had a container above it.
   def run(containers_by_host)
     unanswered = []
     mutex = Mutex.new
@@ -43,6 +46,8 @@ class Dash::Cli::Scale::WorkersSignal
     app = DASH.app(role: role, host: host)
     live = Dash::Commands::App.worker_counts(sshkit.capture_with_info(*app.worker_processes), pattern: role.workers.process_pattern)
     raise Dash::Cli::BootError, "Could not list the containers of #{role} on #{host}, so their workers cannot be counted" if live.nil?
+
+    @mutex.synchronize { @lowering << host } if containers.any? { |container| live[container].to_i > count }
 
     containers.all? { |container| change(sshkit, app, host, container, live[container].to_i) }.tap do |reached|
       if reached && forget.include?(host)

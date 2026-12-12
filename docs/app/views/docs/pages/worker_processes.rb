@@ -186,9 +186,10 @@ class Views::Docs::Pages::WorkerProcesses < DocsUI::Page
           reach the count within 30 seconds fails the step (`action_failed`,
           naming the host): a re-boot would bring back the overlap the ladder
           avoids. The cooldown starts anyway, since some workers may have
-          changed, so the next tick never steps again from a half-changed count,
-          and that host's record goes (a worker may still land after the wait),
-          so its next deploy sizes it afresh.
+          changed, so the next tick never steps again from a half-changed count.
+          On a step down that host's record goes too (the slow worker still
+          exits), so its next deploy sizes it afresh; a missed step up keeps the
+          record of what ran before.
         - **Uneven containers.** Every container of a host goes to one count, so
           a host left with different counts by a failed step moves toward one:
           its lowest up on scale-out, its highest down on scale-in.

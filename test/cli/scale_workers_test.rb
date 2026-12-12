@@ -464,8 +464,21 @@ class CliScaleWorkersTest < CliTestCase
     output = autoscale_workers("web", { "1.1.1.1" => 3 }) { |raised| error = raised }
 
     assert_equal "web did not reach 3 workers per container on 1.1.1.1 by signal within 30s, and the autoscaler never re-boots for workers", error&.message
-    # A worker may still land after the wait: the count recorded before would boot at the
-    # next deploy, so it goes, and the next deploy sizes the host afresh.
+    # Workers that are slow to fork come up later; the count recorded before still holds
+    # what ran, so a deploy meanwhile boots that, never the lower computed base.
+    assert_no_match %r{rm -f .*/workers/web}, output
+    assert_no_match %r{echo 3 > .*/workers/web}, output
+  end
+
+  test "an autoscaler step down that misses its count forgets the host's record: the slow worker still exits" do
+    stub_running "1.1.1.1" => [ "app-web-123" ]
+    stub_processes "1.1.1.1", { "app-web-123" => 4 }
+    stub_wait "app-web-123", reached: 4
+    error = nil
+
+    output = autoscale_workers("web", { "1.1.1.1" => 3 }) { |raised| error = raised }
+
+    assert_match "did not reach 3 workers", error&.message
     assert_match %r{rm -f .*/workers/web}, output
   end
 
