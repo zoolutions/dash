@@ -186,7 +186,9 @@ class Views::Docs::Pages::WorkerProcesses < DocsUI::Page
           reach the count within 30 seconds fails the step (`action_failed`,
           naming the host): a re-boot would bring back the overlap the ladder
           avoids. The cooldown starts anyway, since some workers may have
-          changed, so the next tick never steps again from a half-changed count.
+          changed, so the next tick never steps again from a half-changed count,
+          and that host's record goes (a worker may still land after the wait),
+          so its next deploy sizes it afresh.
         - **Uneven containers.** Every container of a host goes to one count, so
           a host left with different counts by a failed step moves toward one:
           its lowest up on scale-out, its highest down on scale-in.
@@ -198,6 +200,15 @@ class Views::Docs::Pages::WorkerProcesses < DocsUI::Page
         `dash scale workers` lasts until its next tick, unless the role is
         paused. A ladder role must set `workers/max`, and must not set the
         `workers/env` variable in `env`.
+
+        **Upgrading.** A role that already has `workers:` and a `scale/signal`
+        becomes a ladder on its own, since `signals` defaults on. Without
+        `workers/max`, or with the variable set by hand in `env`, deploy.yml no
+        longer loads until you fix it. A role whose app server does not answer
+        the signals (a supervisor at PID 1 that `master` cannot see past, a
+        `process_pattern` that matches nothing) would hold at the worker rung
+        and never add containers: check it with `dash scale workers` first, or
+        set `workers/signals: false` to keep autoscaling by containers only.
 
         The decisions are `scale_out_workers` and `scale_in_workers`, counted in
         workers per container with each host's target in

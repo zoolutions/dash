@@ -89,6 +89,22 @@ class AutoscaleControllerWorkersTest < DiagnosticsTestCase
     assert_equal 1, @cli.worker_steps.size
   end
 
+  test "a failed worker step down starts cooldown/down: a slow worker exit is never sent a second TTOU" do
+    observe current: 1, workers: { "1.1.1.1" => host([ 3 ], base: 2) }
+    @cli.on_scale_workers = ->(*) { raise Dash::Cli::BootError, "web did not reach 2 workers per container on 1.1.1.1" }
+    @reader.value = 5
+
+    controller = start
+    tick(controller, NOW)
+    assert_equal [ "action_failed" ], tick(controller, NOW + 600).first.reasons
+    @cli.on_scale_workers = nil
+
+    decision = tick(controller, NOW + 610).first
+    assert_equal [ "hold", [ "cooldown" ] ], [ decision.action, decision.reasons ]
+    assert_equal NOW + 1200, decision.eligible_at
+    assert_equal 1, @cli.worker_steps.size
+  end
+
   test "a worker step that could not take the deploy lock sent nothing, so it starts no cooldown" do
     observe current: 2, workers: { "1.1.1.1" => host([ 2, 2 ], ceiling: 5) }
     @cli.on_scale_workers = ->(*) { raise Dash::Cli::LockError, "Deploy lock held" }

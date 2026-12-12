@@ -289,8 +289,9 @@ servers:
       # down to the count a deploy computes on each host (`scale_in_workers`). Both rungs
       # share the band, `hold_when`, the cooldowns and the warmup. A host whose free memory
       # does not hold the workers a step adds stays at its count; the controller signals and
-      # never re-boots, so a host that does not reach the count fails the step, and the
-      # cooldown starts anyway. Workers that cannot be counted, or a host whose CPUs or memory
+      # never re-boots, so a host that does not reach the count fails the step, the cooldown
+      # starts anyway, and that host's record goes. `workers/signals: false` keeps a role
+      # with `workers:` scaling by containers only. Workers that cannot be counted, or a host whose CPUs or memory
       # cannot be read, hold the role (`missing_data`). See the worker processes page.
       #
       # `source` is one of:

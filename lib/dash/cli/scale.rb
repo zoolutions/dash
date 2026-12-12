@@ -183,6 +183,7 @@ class Dash::Cli::Scale < Dash::Cli::Base
       unanswered = signal ? signal.run(containers) : running.keys
 
       if unanswered.any? && !reboot
+        forget_unanswered(role, unanswered)
         raise Dash::Cli::BootError, "#{role} did not reach #{count} #{"worker".pluralize(count)} per container on #{unanswered.join(", ")} " \
           "by signal within #{timeout}s, and the autoscaler never re-boots for workers"
       elsif unanswered.any?
@@ -191,6 +192,13 @@ class Dash::Cli::Scale < Dash::Cli::Base
       end
 
       run_hook "post-scale-workers", role: role.name, hosts: running.keys.join(","), workers: count.to_s
+    end
+
+    # A host that did not reach the count by signal may still get there after the wait (a
+    # worker that exits slowly), so the count recorded before it no longer says what runs:
+    # it goes, and the next deploy sizes the host afresh.
+    def forget_unanswered(role, hosts)
+      on(hosts) { |host| Dash::Cli::App::WorkersRecord.remove(self, DASH.app(role: role, host: host), role: role, host: host) }
     end
 
     def ensure_workers_within_bounds(role, count)

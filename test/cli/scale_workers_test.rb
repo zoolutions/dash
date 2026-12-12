@@ -410,7 +410,7 @@ class CliScaleWorkersTest < CliTestCase
     end
   end
 
-  test "the autoscaler's worker step signals each host to its own count and records it" do
+  test "the autoscaler's worker step signals a host to its count and records it" do
     stub_running "1.1.1.1" => [ "app-web-123" ]
     stub_processes "1.1.1.1", { "app-web-123" => 2 }
     stub_wait "app-web-123", reached: 3
@@ -420,6 +420,26 @@ class CliScaleWorkersTest < CliTestCase
       assert_match %r{echo 3 > .*/workers/web}, output
       assert_match "web now runs 3 workers per container on 1.1.1.1", output
     end
+  end
+
+  test "the autoscaler's worker step takes each host to its own count, one pass per count, with the hooks per count" do
+    stub_running "1.1.1.1" => [ "app-web-123" ], "1.1.1.4" => [ "app-web-123" ]
+    stub_processes "1.1.1.1", { "app-web-123" => 2 }
+    stub_processes "1.1.1.4", { "app-web-123" => 3 }
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
+      .with { |*args| args.join(" ").include?("docker top app-web-123 -o pid,args") }
+      .returns("3\n").then.returns("4\n")
+    hooks = []
+    Dash::Cli::Scale.any_instance.stubs(:run_hook).with { |hook, **details| hooks << [ hook, details[:hosts], details[:workers] ] if hook.include?("workers"); true }
+
+    autoscale_workers("web", { "1.1.1.1" => 3, "1.1.1.4" => 4 }, config: :with_workers_two_hosts).tap do |output|
+      assert_match "web now runs 3 workers per container on 1.1.1.1", output
+      assert_match "web now runs 4 workers per container on 1.1.1.4", output
+      assert_match %r{echo 3 > .*/workers/web on 1\.1\.1\.1}, output
+      assert_match %r{echo 4 > .*/workers/web on 1\.1\.1\.4}, output
+    end
+    assert_equal [ [ "pre-scale-workers", "1.1.1.1", "3" ], [ "post-scale-workers", "1.1.1.1", "3" ],
+      [ "pre-scale-workers", "1.1.1.4", "4" ], [ "post-scale-workers", "1.1.1.4", "4" ] ], hooks
   end
 
   test "the autoscaler's worker step back at base removes the record instead" do
@@ -439,9 +459,14 @@ class CliScaleWorkersTest < CliTestCase
     stub_processes "1.1.1.1", { "app-web-123" => 2 }
     stub_wait "app-web-123", reached: 2
     Dash::Cli::Scale::WorkersReboot.any_instance.expects(:run).never
+    error = nil
 
-    error = assert_raises(Dash::Cli::BootError) { autoscale_workers("web", { "1.1.1.1" => 3 }) }
-    assert_equal "web did not reach 3 workers per container on 1.1.1.1 by signal within 30s, and the autoscaler never re-boots for workers", error.message
+    output = autoscale_workers("web", { "1.1.1.1" => 3 }) { |raised| error = raised }
+
+    assert_equal "web did not reach 3 workers per container on 1.1.1.1 by signal within 30s, and the autoscaler never re-boots for workers", error&.message
+    # A worker may still land after the wait: the count recorded before would boot at the
+    # next deploy, so it goes, and the next deploy sizes the host afresh.
+    assert_match %r{rm -f .*/workers/web}, output
   end
 
   test "the autoscaler's worker step fails on a host that runs nothing of the role any more" do
@@ -511,9 +536,14 @@ class CliScaleWorkersTest < CliTestCase
       output.scan(/docker exec #{container} sh -c '[^\n]*kill -s #{signal} \$t'/).size
     end
 
-    def autoscale_workers(role_name, targets, forget: [])
-      cli = Dash::Cli::Scale.new([], { "config_file" => "test/fixtures/deploy_with_workers.yml" }, invocations: { Dash::Cli::Scale => [ "workers" ] })
-      stdouted { cli.autoscale_workers(DASH.config.role(role_name), targets, forget: forget) }
+    # With a block, a Dash::Cli::BootError is handed to it and the output still comes back.
+    def autoscale_workers(role_name, targets, forget: [], config: :with_workers)
+      cli = Dash::Cli::Scale.new([], { "config_file" => "test/fixtures/deploy_#{config}.yml" }, invocations: { Dash::Cli::Scale => [ "workers" ] })
+      stdouted do
+        cli.autoscale_workers(DASH.config.role(role_name), targets, forget: forget)
+      rescue Dash::Cli::BootError => e
+        block_given? ? yield(e) : raise
+      end
     end
 
     def run_command(*command, config: :with_workers)
