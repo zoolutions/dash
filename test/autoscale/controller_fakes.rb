@@ -53,12 +53,17 @@ module AutoscaleControllerFakes
 
   # What Dash::Cli::Autoscale does for the controller, recorded.
   class FakeCli
-    attr_reader :scale_sets, :replaced, :reports
-    attr_accessor :on_scale_set, :on_replace
+    attr_reader :scale_sets, :replaced, :reports, :worker_steps
+    attr_accessor :on_scale_set, :on_replace, :on_scale_workers
 
     def initialize(config_file)
       @config_file = config_file
-      @scale_sets, @replaced, @reports = [], [], []
+      @scale_sets, @replaced, @reports, @worker_steps = [], [], [], []
+    end
+
+    def invoke_scale_workers(role, targets, forget: [])
+      @worker_steps << [ role.name, targets, forget ]
+      on_scale_workers&.call(role, targets)
     end
 
     def reconfigure!

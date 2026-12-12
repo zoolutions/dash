@@ -3,8 +3,8 @@
 # be read is listed under the role's `unread` rather than shown as running nothing.
 #
 # A role with `workers:` adds each replica's live worker count and, per host, the count a
-# deploy would boot there with the CPUs, memory and fit it was worked out from - one more
-# round trip per host, for those roles only.
+# deploy would boot there with the CPUs, memory and fit it was worked out from, and how many
+# more workers its free memory holds now - one more round trip per host, for those roles only.
 #
 # A scaled role adds its scale bounds and its pool members; a started member whose host
 # lists no replica of the role is an `orphan`. A pool that cannot be read is the role's
@@ -50,7 +50,8 @@ class Dash::Diagnostics::Scale < Dash::Diagnostics::Base
       replicas.each { |replica| replica[:workers] = snapshot.counts&.[](role.replica_name(replica[:replica], replica[:version])) }
       plan = Dash::Cli::App::WorkerPlan.new(role, host, replicas: role.replicas.clamp(replicas.size), recorded: snapshot.recorded, stats: snapshot.stats)
 
-      { replicas: replicas, workers: { target: plan.count, source: plan.source, recorded: plan.recorded, computed: plan.computed, fit: plan.fit, cpus: plan.cpus, memory_bytes: plan.mem_total } }
+      { replicas: replicas, workers: { target: plan.count, source: plan.source, recorded: plan.recorded, computed: plan.computed, fit: plan.fit, cpus: plan.cpus, memory_bytes: plan.mem_total,
+        growth_room: plan.growth_room } }
     end
 
     def workers_status(role, read)

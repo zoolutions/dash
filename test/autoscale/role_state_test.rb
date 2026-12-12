@@ -57,6 +57,15 @@ class AutoscaleRoleStateTest < ActiveSupport::TestCase
     assert_equal({ last_scale_out_at: NOW, last_scale_in_at: NOW + 600 }, state.history)
   end
 
+  test "the workers rung shares the history, so the cooldowns span both rungs" do
+    state = Dash::Autoscale::RoleState.from(nil)
+
+    state.scaled("scale_out_workers", now: NOW)
+    state.scaled("scale_in_workers", now: NOW + 600)
+
+    assert_equal({ last_scale_out_at: NOW, last_scale_in_at: NOW + 600 }, state.history)
+  end
+
   test "a decision is logged when its action or reasons change, and every action is" do
     state = Dash::Autoscale::RoleState.from(nil)
     hold = Dash::Autoscale::Decision.new(role: "payments", action: "hold", from: 3, to: 3, reasons: [ "at_target" ], at: NOW)

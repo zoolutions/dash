@@ -74,8 +74,8 @@ class Dash::Autoscale::RoleState
 
   def scaled(action, now:)
     case action
-    when "scale_out" then @last_scale_out_at = now
-    when "scale_in" then @last_scale_in_at = now
+    when "scale_out", "scale_out_workers" then @last_scale_out_at = now
+    when "scale_in", "scale_in_workers" then @last_scale_in_at = now
     end
   end
 

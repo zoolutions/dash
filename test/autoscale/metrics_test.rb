@@ -28,6 +28,8 @@ class AutoscaleMetricsTest < ActiveSupport::TestCase
       # TYPE dash_autoscale_signal gauge
       # HELP dash_autoscale_guard The last sample of each of a scaled role's guards, by its index in hold_when.
       # TYPE dash_autoscale_guard gauge
+      # HELP dash_autoscale_workers Workers per container of a worker ladder on each host, the most of its containers, as the last tick read them.
+      # TYPE dash_autoscale_workers gauge
       # HELP dash_autoscale_last_tick_timestamp_seconds When the last tick finished, in Unix seconds.
       # TYPE dash_autoscale_last_tick_timestamp_seconds gauge
       dash_autoscale_last_tick_timestamp_seconds #{(NOW + 10).to_i}
@@ -48,6 +50,15 @@ class AutoscaleMetricsTest < ActiveSupport::TestCase
 
     metrics.record_tick(decisions: [ decision("payments", "hold", 2, 2, [ "missing_data" ], inputs.merge(signal: { source: "sidekiq", value: nil })) ], members: {}, at: NOW, duration: 0.1)
     assert_no_match(/dash_autoscale_signal\{/, metrics.render)
+  end
+
+  test "a worker ladder's hosts, the most of each host's containers; a host the ladder cannot read is absent" do
+    metrics = Dash::Autoscale::Metrics.new
+    workers = { "1.1.1.1" => { live: [ 2, 3 ] }, "1.1.1.2" => { live: [ 2, 0 ] }, "1.1.1.3" => { live: [ 2, nil ] }, "1.1.1.4" => { live: nil }, "1.1.1.5" => { live: [] } }
+    metrics.record_tick(decisions: [ decision("web", "hold", 1, 1, [ "missing_data" ], workers:) ], members: {}, at: NOW, duration: 0.1)
+
+    assert_match %(dash_autoscale_workers{role="web",host="1.1.1.1"} 3\n), metrics.render
+    assert_no_match(/host="1\.1\.1\.[2-5]"/, metrics.render)
   end
 
   test "a role whose count is unknown has no running gauge" do

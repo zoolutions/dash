@@ -21,6 +21,21 @@ class EagerRequiresTest < ActiveSupport::TestCase
       "intermittently with \"Digest::Base cannot be directly inherited in Ruby\"."
   end
 
+  # Dash::Autoscale::Policy reads every schedule window in autoscale/timezone with
+  # Time#in_time_zone, which plain `require "active_support"` does not define; the test suite
+  # pulls it in through active_support/test_case, so only a subprocess sees `dash autoscale
+  # run`, `explain` and `simulate` fail on it.
+  test "the autoscale policy decides outside the test suite, in the configured time zone" do
+    decided = sh_ruby <<~RUBY
+      require "dash"
+      config = Dash::Configuration.create_from(config_file: Pathname.new(#{File.expand_path("fixtures/deploy_with_scale_schedule.yml", __dir__).inspect}))
+      role = config.role(:payments)
+      print Dash::Autoscale::Policy.new(role: role, now: Time.utc(2026, 10, 6, 12), time_zone: config.autoscale.time_zone, current: 1).decide.action
+    RUBY
+
+    assert_equal "hold", decided
+  end
+
   private
     def sh_ruby(script)
       lib = File.expand_path("../lib", __dir__)

@@ -5,8 +5,17 @@
 #
 # A host that does not answer is either a started member (the controller may replace it
 # after `scale.boot_timeout`) or a baseline host (never touched: the role holds).
+#
+# A worker ladder (Dash::Configuration::Role#workers_ladder?) also keeps, per host that runs
+# a container of it, what Dash::Autoscale::WorkerLadder climbs on - from the same read:
+# - live: each container's workers as `docker top` counts them, nil when it could not;
+# - base: the count a deploy computes there (CPUs × per_cpu, within the fit and the bounds),
+#   nil when its CPUs (or, with a memory budget, its memory) could not be read: a deploy
+#   would fall back to min, which is no base to scale in to;
+# - ceiling: workers max, or the overlap-aware fit when lower, never under base; nil with base;
+# - room: how many more workers its free memory holds now, nil when that is not checked.
 class Dash::Autoscale::Observation
-  attr_reader :role, :current, :pool, :pool_error, :unreadable_baseline, :unreachable_members
+  attr_reader :role, :current, :pool, :pool_error, :unreadable_baseline, :unreachable_members, :workers
 
   def self.take(role)
     status = Dash::Diagnostics::Scale.new(roles: [ role ]).to_h[:roles].first
@@ -16,13 +25,29 @@ class Dash::Autoscale::Observation
     baseline = unread.slice(*role.baseline_hosts)
 
     new(role: role, current: status[:total], pool: role.members, unreadable_baseline: baseline,
-      unreachable_members: unread.except(*baseline.keys))
+      unreachable_members: unread.except(*baseline.keys), workers: workers(role, status))
+  end
+
+  def self.workers(role, status)
+    return unless role.workers_ladder?
+
+    plans = status.dig(:workers, :hosts).to_h
+    status[:hosts].filter_map do |host, replicas|
+      next if replicas.empty?
+
+      plan = plans.fetch(host)
+      sized = plan[:cpus] && (plan[:memory_bytes] || !role.workers.memory?)
+      base = plan[:computed] if sized
+      [ host, { live: replicas.map { |replica| replica[:workers] }, base: base,
+        ceiling: ([ [ role.workers.max, plan[:fit] ].compact.min, base ].max if base), room: plan[:growth_room] } ]
+    end.to_h
   end
 
   # `pool` is every member of the role, whatever its state.
-  def initialize(role:, current: nil, pool: [], pool_error: nil, unreadable_baseline: {}, unreachable_members: {})
+  def initialize(role:, current: nil, pool: [], pool_error: nil, unreadable_baseline: {}, unreachable_members: {}, workers: nil)
     @role, @current, @pool, @pool_error = role, current, pool, pool_error
     @unreadable_baseline, @unreachable_members = unreadable_baseline, unreachable_members
+    @workers = workers
   end
 
   # The started members.

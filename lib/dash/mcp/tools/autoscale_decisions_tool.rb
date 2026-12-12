@@ -3,7 +3,8 @@ class Dash::Mcp::Tools::AutoscaleDecisionsTool < Dash::Mcp::BaseTool
   title "Autoscale decisions"
   description <<~DESC
     The autoscale controller's decision log, oldest first: each time a role's action or reasons changed, and every scale action,
-    with the container counts, reason codes, error (lock_busy, action_failed) and every input the policy used.
+    with the counts (containers, or workers per container for scale_out_workers and scale_in_workers, each host's target in
+    inputs.workers_targets), reason codes, error (lock_busy, action_failed) and every input the policy used.
   DESC
   input_schema properties: {
     role: { type: "string", description: "Only this role's decisions" },

@@ -21,8 +21,16 @@ require "json"
 #   tick or more early;
 # - the breach windows start empty, so a recording that begins inside a breach scales
 #   `up.for` (or `down.for`) later than live did.
+#
+# A worker ladder replays its workers rung too, from each tick's recorded hosts: their base,
+# ceiling and free memory as recorded, the workers per container as simulated (a host starts
+# at what its first recording ran), the free memory less what the simulated workers took
+# beyond the recorded ones. A recording without worker data (made before the ladder) replays
+# as if every host ran its base count with no room above it: containers only. Hosts a
+# simulated container step adds have no recording, so they never step workers.
 class Dash::Autoscale::Simulation
   ACTIONS = %w[ scale_out scale_in ].freeze
+  WORKER_ACTIONS = Dash::Autoscale::Decision::WORKER_ACTIONS
 
   # `roles`: role names to replay, or nil for every role in the file.
   def initialize(path:, config:, roles: nil)
@@ -76,6 +84,7 @@ class Dash::Autoscale::Simulation
         @role, @scale, @ticks = role, role.scale, ticks.sort_by(&:first)
         @state = Dash::Autoscale::RoleState.new
         @actions, @counts, @not_replayable, @joins = [], [], 0, 0
+        @workers = {}
       end
 
       def to_h
@@ -83,7 +92,7 @@ class Dash::Autoscale::Simulation
 
         { role: @role.name, ticks: @ticks.size, replayed: @ticks.size - @not_replayable, not_replayable: @not_replayable,
           unrecorded_guards: unrecorded_guards, actions: @actions.map { |decision| decision.to_h.merge(summary: decision.summary) },
-          simulated: summary(@actions.count { |decision| decision.action == "scale_out" }, @actions.count { |decision| decision.action == "scale_in" }, @counts),
+          simulated: summary(*(ACTIONS + WORKER_ACTIONS).map { |action| @actions.count { |decision| decision.action == action } }, @counts),
           recorded: summary(*recorded_actions, recorded_counts) }.compact
       end
 
@@ -106,9 +115,10 @@ class Dash::Autoscale::Simulation
         # The replay starts at the first tick that recorded a count: its count, and the last
         # scale times it recorded, so cooldowns hold from there.
         def seed(recorded, inputs)
-          return unless recorded["from"].is_a?(Integer)
+          count = inputs["current"].is_a?(Integer) ? inputs["current"] : (recorded["from"] unless WORKER_ACTIONS.include?(recorded["action"]))
+          return unless count.is_a?(Integer)
 
-          @count = recorded["from"]
+          @count = count
           @state = Dash::Autoscale::RoleState.new(last_scale_out_at: Dash::Autoscale::Timestamp.parse(inputs["last_scale_out_at"]),
             last_scale_in_at: Dash::Autoscale::Timestamp.parse(inputs["last_scale_in_at"]))
         end
@@ -121,16 +131,42 @@ class Dash::Autoscale::Simulation
             history: @state.history, paused_until: paused_until(inputs["paused_until"]), warming: @state.joined, unreachable: unreachable(inputs["unreachable"]),
             unreadable_baseline: inputs["unreadable_baseline"].is_a?(Hash) ? inputs["unreadable_baseline"] : {},
             pool_error: (recorded["error"] if recorded["reasons"] == [ "pool_unreadable" ]),
-            signal: signal, guards: (guards(inputs["guards"], at) if @scale.signal?).to_a, breach: @state.breach).decide
+            signal: signal, guards: (guards(inputs["guards"], at) if @scale.signal?).to_a, breach: @state.breach,
+            workers: (workers(inputs["workers"]) if @role.workers_ladder?)).decide
+        end
+
+        # The recorded hosts with the simulated workers per container. Nil (the policy holds)
+        # where the recording has a host whose workers could not be counted, or whose entry
+        # is not an object or carries no whole base or ceiling.
+        def workers(recorded)
+          return {} unless recorded.is_a?(Hash)
+
+          recorded.to_h do |host, read|
+            read = {} unless read.is_a?(Hash)
+            live = read["live"] if read["live"].is_a?(Array)
+            base, ceiling = read.values_at("base", "ceiling").map { |count| count if count.is_a?(Integer) }
+            next [ host, { live:, base:, ceiling:, room: nil } ] unless live&.any? && live.all? { |count| count.is_a?(Integer) && count.positive? }
+
+            simulated = @workers[host] ||= live.max
+            room = [ read["room"] - live.sum { |count| simulated - count }, 0 ].max if read["room"].is_a?(Integer)
+            [ host, { live: Array.new(live.size, simulated), base:, ceiling:, room: } ]
+          end
         end
 
         def act(at, decision)
+          return act_on_workers(at, decision) if WORKER_ACTIONS.include?(decision.action)
           return unless ACTIONS.include?(decision.action)
 
           new_hosts = hosts(decision.to) - hosts(@count)
           @state.scaled(decision.action, now: at)
           @state.joined_at(new_hosts.times.map { "simulated-#{@joins += 1}" }, now: at) if decision.action == "scale_out" && new_hosts.positive?
           @count = decision.to
+          @actions << decision
+        end
+
+        def act_on_workers(at, decision)
+          @state.scaled(decision.action, now: at)
+          @workers.merge!(decision.inputs[:workers_targets])
           @actions << decision
         end
 
@@ -180,21 +216,27 @@ class Dash::Autoscale::Simulation
         end
 
         def recorded_actions
-          ACTIONS.map { |action| @ticks.count { |_, decision| decision["action"] == action } }
+          (ACTIONS + WORKER_ACTIONS).map { |action| @ticks.count { |_, decision| decision["action"] == action } }
         end
 
-        # What ran after each recorded tick: where an action took it, else where it stood.
+        # What ran after each recorded tick: where an action took it, else where it stood. A
+        # worker step counts workers, so its containers are the ones it stood at.
         def recorded_counts
           last = nil
-          @ticks.map { |at, decision| [ at, last = [ decision["to"], decision["from"] ].find { |count| count.is_a?(Integer) } || last ] }
+          @ticks.map do |at, decision|
+            counts = WORKER_ACTIONS.include?(decision["action"]) ? [ decision.dig("inputs", "current") ] : [ decision["to"], decision["from"] ]
+            [ at, last = counts.find { |count| count.is_a?(Integer) } || last ]
+          end
         end
 
-        # Container-seconds: each count held until the role's next tick.
-        def summary(scale_outs, scale_ins, counts)
+        # Container-seconds: each count held until the role's next tick. A worker ladder also
+        # counts its worker steps.
+        def summary(scale_outs, scale_ins, worker_scale_outs, worker_scale_ins, counts)
           counts = counts.reject { |_, count| count.nil? }
           seconds = counts.each_cons(2).sum { |(at, count), (next_at, _)| count * (next_at - at) }
+          workers = { worker_scale_outs: worker_scale_outs, worker_scale_ins: worker_scale_ins } if @role.workers_ladder?
 
-          { scale_outs: scale_outs, scale_ins: scale_ins, peak: counts.map(&:last).max, minimum: counts.map(&:last).min, container_seconds: seconds.round }
+          { scale_outs: scale_outs, scale_ins: scale_ins, **workers.to_h, peak: counts.map(&:last).max, minimum: counts.map(&:last).min, container_seconds: seconds.round }
         end
     end
 end

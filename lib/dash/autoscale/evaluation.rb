@@ -25,7 +25,7 @@ class Dash::Autoscale::Evaluation
     decision = Dash::Autoscale::Policy.new(role: role, now: now, time_zone: role.config.autoscale.time_zone, current: observation.current,
       history: state.history, paused_until: @pause&.ends_at, warming: state.joined, unreachable: state.unreachable,
       unreadable_baseline: observation.unreadable_baseline, pool_error: observation.pool_error,
-      signal: signal, guards: guards, breach: state.breach).decide
+      signal: signal, guards: guards, breach: state.breach, workers: observation.workers).decide
 
     # A signal that cannot be configured (a missing gem, an empty secret) fails the role's
     # evaluation loudly - but only where the signal decides: a floor, a pause or an

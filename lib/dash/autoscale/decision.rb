@@ -6,6 +6,12 @@
 # `schedule_floor` (a window), `at_min` (scale min × replicas min), plus `at_max` when the
 # target was capped. A scale_in step that stops short of the target still names the target.
 # A signal-driven step names its signal instead: `above_threshold` or `below_threshold`.
+#
+# A worker ladder's `scale_out_workers` and `scale_in_workers` count workers per container
+# in `from` and `to`, each host's own target in `inputs[:workers_targets]`, and name the rung:
+# `workers_below_ceiling` (the workers rung moved, or held: every host below its ceiling
+# lacked the free memory), `workers_at_ceiling` (every host was at it, so containers moved),
+# `workers_above_base` (scale-in reached the workers rung).
 Dash::Autoscale::Decision = Struct.new(:role, :action, :from, :to, :reasons, :inputs, :eligible_at, :at, :error, keyword_init: true) do
   def initialize(reasons: [], inputs: {}, **attributes)
     super
@@ -42,6 +48,7 @@ Dash::Autoscale::Decision = Struct.new(:role, :action, :from, :to, :reasons, :in
     counts = case action
     when "hold" then "at #{from.nil? ? "?" : from}"
     when "replace_member" then member_host
+    when *Dash::Autoscale::Decision::WORKER_ACTIONS then "#{from} -> #{to} workers per container"
     else "#{from} -> #{to}"
     end
 
@@ -64,6 +71,22 @@ Dash::Autoscale::Decision = Struct.new(:role, :action, :from, :to, :reasons, :in
       end
     end
 
+    def steps(&block)
+      inputs[:workers_targets].to_h.map(&block)
+    end
+
+    def live(host)
+      Array(inputs.dig(:workers, host, :live))
+    end
+
+    # The hosts below their ceiling whose free memory did not hold the workers a step adds.
+    def refusals
+      inputs[:workers_refused].to_h.map do |host, refused|
+        "#{host} held at #{live(host).max}: #{refused[:added]} more #{"worker".pluralize(refused[:added])}, " \
+          "#{refused[:room]} #{refused[:room] == 1 ? "fits" : "fit"} free memory"
+      end
+    end
+
     def note(reason)
       case reason
       when "schedule_floor"
@@ -75,15 +98,22 @@ Dash::Autoscale::Decision = Struct.new(:role, :action, :from, :to, :reasons, :in
         threshold(reason)
       when "held_by_guard"
         "#{reason}: #{inputs[:held_by]}"
+      when "workers_below_ceiling"
+        moves = steps { |host, target| "#{host} #{live(host).min} -> #{target} of #{inputs.dig(:workers, host, :ceiling)}" }
+        "#{reason}: #{[ *moves, *refusals ].join("; ")}"
+      when "workers_above_base"
+        "#{reason}: #{steps { |host, target| "#{host} #{live(host).max} -> #{target}, base #{inputs.dig(:workers, host, :base)}" }.join("; ")}"
       else
         error ? "#{reason}: #{error}" : reason
       end
     end
 end
 
-Dash::Autoscale::Decision::ACTIONS = %w[ scale_out scale_in replace_member hold ].freeze
+Dash::Autoscale::Decision::WORKER_ACTIONS = %w[ scale_out_workers scale_in_workers ].freeze
+Dash::Autoscale::Decision::ACTIONS = (%w[ scale_out scale_in ] + Dash::Autoscale::Decision::WORKER_ACTIONS + %w[ replace_member hold ]).freeze
 Dash::Autoscale::Decision::REASONS = %w[
   schedule_floor at_min at_max at_target cooldown warming_up paused lock_busy
   member_unreachable host_unreachable pool_unreadable action_failed
   above_threshold below_threshold held_by_guard missing_data
+  workers_below_ceiling workers_at_ceiling workers_above_base
 ].freeze

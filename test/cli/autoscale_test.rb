@@ -224,6 +224,49 @@ class CliAutoscaleTest < CliTestCase
     assert_match "  recorded:  0 scale-outs, 0 scale-ins, peak 1, minimum 1, 120 container-seconds", output
   end
 
+  test "simulate a worker ladder: worker steps up to the ceiling, then a container, then the reverse" do
+    output = run_command("simulate", "--samples", "test/fixtures/autoscale/ladder.jsonl", config: :with_scale_workers)
+
+    assert_match "2026-10-15T02:00:30Z web: scale_out_workers 2 -> 3 workers per container (above_threshold: 80.0 > 50 for 30s, workers_below_ceiling: 1.1.1.1 2 -> 3 of 4)", output
+    assert_match "2026-10-15T02:02:30Z web: scale_out 1 -> 3 (above_threshold: 80.0 > 50 for 150s, workers_at_ceiling)", output
+    assert_match "2026-10-15T02:13:30Z web: scale_in 3 -> 1 (below_threshold: 5.0 < 25 for 600s)", output
+    assert_match "2026-10-15T02:33:30Z web: scale_in_workers 3 -> 2 workers per container", output
+    assert_match "  simulated: 1 scale-out, 1 scale-in, 2 worker steps up, 2 down, peak 3, minimum 1, 3720 container-seconds", output
+  end
+
+  test "explain shows a worker ladder's hosts" do
+    Dash::Autoscale::Observation.stubs(:take).returns(Dash::Autoscale::Observation.new(role: nil, current: 1,
+      workers: { "1.1.1.1" => { live: [ 2, 3 ], base: 2, ceiling: 5, room: 3 }, "1.1.1.2" => { live: [ 2, 0 ], base: 2, ceiling: 5, room: 3 },
+        "1.1.1.3" => { live: [ 2 ], base: nil, ceiling: nil, room: nil } }))
+    Dash::Autoscale::Reader.any_instance.stubs(:read).returns([ Dash::Autoscale::Sample.new(value: 80, at: Time.now.utc), [] ])
+
+    output = run_command("explain", "web", config: :with_scale_workers)
+
+    assert_match "web: hold 1 -> 1 (missing_data)", output
+    assert_match "  workers on 1.1.1.1: 2, 3 per container (base 2, ceiling 5, room for 3 more)", output
+    assert_match "  workers on 1.1.1.2: could not be read (a worker count, the CPUs or the memory), so the role holds", output
+    assert_match "  workers on 1.1.1.3: could not be read (a worker count, the CPUs or the memory), so the role holds", output
+    assert_no_match "base ,", output
+    assert_match "  workers_step: 1", output
+  end
+
+  test "explain gives a worker step's unit" do
+    Dash::Autoscale::Observation.stubs(:take).returns(Dash::Autoscale::Observation.new(role: nil, current: 1,
+      workers: { "1.1.1.1" => { live: [ 2 ], base: 2, ceiling: 5, room: nil } }))
+    Dash::Autoscale::Reader.any_instance.stubs(:read).returns([ Dash::Autoscale::Sample.new(value: 80, at: Time.now.utc), [] ])
+    Dash::Autoscale::RoleState.any_instance.stubs(:breach).returns(above_since: Time.now.utc - 3600, below_since: nil)
+
+    assert_match "web: scale_out_workers 2 -> 3 workers per container (above_threshold, workers_below_ceiling)", run_command("explain", "web", config: :with_scale_workers)
+  end
+
+  test "history names a worker step's hosts" do
+    stub_state "tail -n 50", { "at" => "2026-10-14T20:00:00Z", "role" => "web", "action" => "scale_out_workers", "from" => 2, "to" => 3,
+      "reasons" => [ "above_threshold", "workers_below_ceiling" ], "inputs" => { "workers_targets" => { "1.1.1.1" => 3 } } }.to_json
+
+    assert_match "2026-10-14T20:00:00Z  web: scale_out_workers 2 -> 3 workers per container (1.1.1.1 3) (above_threshold, workers_below_ceiling)",
+      run_command("history", config: :with_scale_workers)
+  end
+
   test "simulate --json is the simulation" do
     simulation = JSON.parse(run_command("simulate", "--samples", record_file, "--json", config: :with_scale_signal))
 

@@ -88,6 +88,12 @@ class Dash::Configuration::Role
     scaled? && scale.controlled?
   end
 
+  # Whether the autoscaler raises the workers of each container before it adds containers:
+  # a role with `workers:` it can signal and a `scale/signal` to follow.
+  def workers_ladder?
+    !!(workers&.signals? && scale&.signal?)
+  end
+
   # Every pool member of the role, whatever its state.
   def members
     scaled? ? config.pool.members_for(self) : []
@@ -254,11 +260,12 @@ class Dash::Configuration::Role
   end
 
   # A worker count the role's env sets itself, which wins over the computed one: the value
-  # from `clear`, :secret when a secret sets it (its value is not ours to read), or nil.
+  # from `clear`, :secret when a secret sets it (its value is not ours to read), or nil. A nil
+  # host reads the env a pool member boots with: the role's, without any tag's.
   def hand_set_workers(host)
     return unless workers
 
-    env = env(host)
+    env = host ? env(host) : [ config.env, specialized_env ].reduce(:merge)
     if env.clear.key?(workers.env)
       env.clear[workers.env].to_s
     elsif env.secret_keys.any? { |key| key.split(":", 2).first == workers.env }

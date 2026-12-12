@@ -145,6 +145,14 @@ class Dash::Cli::Autoscale < Dash::Cli::Base
       end
     end
 
+    # A worker ladder's step: { host => workers per container } through
+    # Dash::Cli::Scale#autoscale_workers, waiting for the deploy lock like a scale set.
+    def invoke_scale_workers(role, targets, forget: [])
+      with_lock_wait do
+        Dash::Cli::Scale.new([], scale_options, invocations: { Dash::Cli::Scale => [ "workers" ] }).autoscale_workers(role, targets, forget: forget)
+      end
+    end
+
     def replace_member(role, member, count:)
       with_lock_wait do
         Dash::Cli::Scale.new([], scale_options, invocations: { Dash::Cli::Scale => [ "set" ] }).replace_unreachable(role, member, count: count)
@@ -233,12 +241,29 @@ class Dash::Cli::Autoscale < Dash::Cli::Base
 
     def print_explain(explain)
       decision = explain[:decision]
-      say "#{decision[:role]}: #{decision[:action]} #{decision[:from].inspect} -> #{decision[:to].inspect} (#{decision[:reasons].join(", ")})"
+      unit = " workers per container" if Dash::Autoscale::Decision::WORKER_ACTIONS.include?(decision[:action])
+      say "#{decision[:role]}: #{decision[:action]} #{decision[:from].inspect} -> #{decision[:to].inspect}#{unit} (#{decision[:reasons].join(", ")})"
       say "  not controlled: it has no scale/schedule or scale/signal, so dash autoscale run leaves it alone", :yellow unless explain[:controlled]
       say "  error: #{decision[:error]}", :red if decision[:error]
       say "  eligible at: #{decision[:eligible_at]}" if decision[:eligible_at]
-      decision[:inputs].each { |name, value| say "  #{name}: #{value.to_json}" unless value.nil? || value == [] || value == {} }
+      decision[:inputs].except(:workers).each { |name, value| say "  #{name}: #{value.to_json}" unless value.nil? || value == [] || value == {} }
+      print_explain_workers(decision[:inputs][:workers]) if decision[:inputs].key?(:workers)
       say "  state on #{explain[:state_host]} could not be read (#{explain[:state_error]}), evaluated without it", :yellow if explain[:state_error]
+    end
+
+    # A worker ladder's hosts: what each container runs, what a deploy computes, how far it may climb.
+    def print_explain_workers(workers)
+      return say("  workers: could not be counted", :yellow) if workers.nil?
+
+      workers.each do |host, read|
+        live = read[:live].to_a
+        if live.empty? || !live.all? { |count| count.is_a?(Integer) && count.positive? } || read[:base].nil? || read[:ceiling].nil?
+          say "  workers on #{host}: could not be read (a worker count, the CPUs or the memory), so the role holds", :yellow
+        else
+          room = ", room for #{read[:room]} more" unless read[:room].nil?
+          say "  workers on #{host}: #{live.join(", ")} per container (base #{read[:base]}, ceiling #{read[:ceiling]}#{room})"
+        end
+      end
     end
 
     def print_signal(sample)
@@ -299,7 +324,13 @@ class Dash::Cli::Autoscale < Dash::Cli::Base
       return "no tick replayed" if summary[:peak].nil?
 
       "#{summary[:scale_outs]} #{"scale-out".pluralize(summary[:scale_outs])}, #{summary[:scale_ins]} #{"scale-in".pluralize(summary[:scale_ins])}, " \
-        "peak #{summary[:peak]}, minimum #{summary[:minimum]}, #{summary[:container_seconds]} container-seconds"
+        "#{worker_steps(summary)}peak #{summary[:peak]}, minimum #{summary[:minimum]}, #{summary[:container_seconds]} container-seconds"
+    end
+
+    def worker_steps(summary)
+      return unless summary.key?(:worker_scale_outs)
+
+      "#{summary[:worker_scale_outs]} worker #{"step".pluralize(summary[:worker_scale_outs])} up, #{summary[:worker_scale_ins]} down, "
     end
 
     def print_history(history)
@@ -307,7 +338,13 @@ class Dash::Cli::Autoscale < Dash::Cli::Base
       return say("No autoscale decisions logged yet") if history[:decisions].empty?
 
       history[:decisions].each do |decision|
-        counts = decision["action"] == "replace_member" ? decision.dig("inputs", "replace") : "#{decision["from"].inspect} -> #{decision["to"].inspect}"
+        counts = case decision["action"]
+        when "replace_member" then decision.dig("inputs", "replace")
+        when *Dash::Autoscale::Decision::WORKER_ACTIONS
+          targets = decision.dig("inputs", "workers_targets").to_h.map { |host, count| "#{host} #{count}" }.join(", ")
+          "#{decision["from"].inspect} -> #{decision["to"].inspect} workers per container (#{targets})"
+        else "#{decision["from"].inspect} -> #{decision["to"].inspect}"
+        end
         error = " - #{decision["error"]}" if decision["error"]
         say "#{decision["at"]}  #{decision["role"]}: #{decision["action"]} #{counts} (#{decision["reasons"].to_a.join(", ")})#{error}", (:red if error)
       end
