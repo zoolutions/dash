@@ -1,0 +1,19 @@
+docs/app/views/docs/pages/worker_processes.rb
+  s_47399cfb9af103::t_09dc20835b9846 1-146
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "09e38fdb8b2ff89071182110a87890704cc9038f",
+  "prompts": {},
+  "sessions": {
+    "s_47399cfb9af103": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c69320e6-777e-4c05-bc98-52833d7562cf",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "mhenrixon <mikael@mhenrixon.com>"
+    }
+  }
+}

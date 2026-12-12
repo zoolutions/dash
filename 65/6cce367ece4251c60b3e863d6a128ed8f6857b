@@ -1,0 +1,23 @@
+lib/dash/configuration/docs/role.yml
+  s_47399cfb9af103::t_4a18ba52561d5d 98-139
+test/configuration/role/workers_test.rb
+  s_47399cfb9af103::t_7cd89b1d1428af 1-223
+lib/dash/configuration/role/workers.rb
+  s_47399cfb9af103::t_58bd2e6cea7e5e 1-173
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "656cce367ece4251c60b3e863d6a128ed8f6857b",
+  "prompts": {},
+  "sessions": {
+    "s_47399cfb9af103": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c69320e6-777e-4c05-bc98-52833d7562cf",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "mhenrixon <mikael@mhenrixon.com>"
+    }
+  }
+}

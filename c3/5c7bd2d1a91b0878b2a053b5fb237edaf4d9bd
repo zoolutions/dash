@@ -1,0 +1,19 @@
+test/cli/build_test.rb
+  s_f6d6861deb6611::t_8d36e009c81c98 655-668,672-692,694-702
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "c35c7bd2d1a91b0878b2a053b5fb237edaf4d9bd",
+  "prompts": {},
+  "sessions": {
+    "s_f6d6861deb6611": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "14ce29c1-4b50-48a0-b5da-7c4457f89170",
+        "model": "unknown"
+      },
+      "human_author": "mhenrixon <mikael@mhenrixon.com>"
+    }
+  }
+}
