@@ -53,6 +53,12 @@ class AutoscaleSimulationWorkersTest < ActiveSupport::TestCase
 
     result = replay(lines { |inputs| inputs["workers"]["1.1.1.1"]["base"] = "2" })
     assert_empty actions(result)
+
+    [ "2", 2, true ].each do |live|
+      result = replay(lines { |inputs| inputs["workers"]["1.1.1.1"]["live"] = live })
+
+      assert_empty actions(result), live.inspect
+    end
   end
 
   test "a recorded worker step counts workers, never containers, in the recorded summary" do

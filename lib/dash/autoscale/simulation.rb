@@ -143,12 +143,12 @@ class Dash::Autoscale::Simulation
 
           recorded.to_h do |host, read|
             read = {} unless read.is_a?(Hash)
-            live = read["live"]
-            next [ host, read.transform_keys(&:to_sym) ] unless live.is_a?(Array) && live.any? && live.all? { |count| count.is_a?(Integer) && count.positive? }
+            live = read["live"] if read["live"].is_a?(Array)
+            base, ceiling = read.values_at("base", "ceiling").map { |count| count if count.is_a?(Integer) }
+            next [ host, { live:, base:, ceiling:, room: nil } ] unless live&.any? && live.all? { |count| count.is_a?(Integer) && count.positive? }
 
             simulated = @workers[host] ||= live.max
             room = [ read["room"] - live.sum { |count| simulated - count }, 0 ].max if read["room"].is_a?(Integer)
-            base, ceiling = read.values_at("base", "ceiling").map { |count| count if count.is_a?(Integer) }
             [ host, { live: Array.new(live.size, simulated), base:, ceiling:, room: } ]
           end
         end

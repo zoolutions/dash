@@ -236,7 +236,7 @@ class CliAutoscaleTest < CliTestCase
 
   test "explain shows a worker ladder's hosts" do
     Dash::Autoscale::Observation.stubs(:take).returns(Dash::Autoscale::Observation.new(role: nil, current: 1,
-      workers: { "1.1.1.1" => { live: [ 2, 3 ], base: 2, ceiling: 5, room: 3 }, "1.1.1.2" => { live: [ 2, nil ], base: 2, ceiling: 5, room: 3 },
+      workers: { "1.1.1.1" => { live: [ 2, 3 ], base: 2, ceiling: 5, room: 3 }, "1.1.1.2" => { live: [ 2, 0 ], base: 2, ceiling: 5, room: 3 },
         "1.1.1.3" => { live: [ 2 ], base: nil, ceiling: nil, room: nil } }))
     Dash::Autoscale::Reader.any_instance.stubs(:read).returns([ Dash::Autoscale::Sample.new(value: 80, at: Time.now.utc), [] ])
 
