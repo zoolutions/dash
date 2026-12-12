@@ -139,6 +139,8 @@ class Views::Docs::Pages::WorkerProcesses < DocsUI::Page
         `master: child` for a supervisor dash does not know by name (it signals
         the oldest child of PID 1), or `master: pid1` for an image without `sh`,
         which `auto` and `child` need (it signals PID 1 with `docker kill`).
+        `auto` and `child` send nothing to a process that does not catch the
+        signal, since it would stop or kill a wrapper; that host is re-booted.
         `process_pattern` is the text dash counts workers by (Puma's
         `cluster worker` by default).
 

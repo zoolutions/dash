@@ -131,7 +131,7 @@ servers:
     # `CMD ["./bin/thrust", ...]` or `docker run --init` needs nothing set. `child` always
     # signals the oldest child of PID 1 (a supervisor auto does not know by name); `pid1`
     # signals PID 1 with `docker kill`, for an image without `sh`, which `auto` and `child`
-    # need.
+    # need. `auto` and `child` never signal a process that does not catch the signal.
     #
     # Before booting a host, the deploy reads its `MemAvailable`. When the new containers'
     # need (without the overlap, which `MemAvailable` already holds) does not fit in it less
