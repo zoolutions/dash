@@ -854,7 +854,9 @@ proxy:
                                    # network namespace and overlap during a reboot, so config
                                    # and version changes apply without dropping requests.
                                    # Adopting (or leaving) this mode takes one final
-                                   # reboot with a brief gap.
+                                   # reboot with a brief gap, and so does changing the
+                                   # ports it publishes (http_port, https_port, bind_ips,
+                                   # http3), since the holder is recreated to publish them.
     # ACME / Let's Encrypt
     #
     # Certificate issuance for the whole proxy, including DNS-01 challenges.
@@ -969,8 +971,24 @@ proxy:
 
     # HTTP/3
     #
-    # Offer HTTP/3 (QUIC) alongside HTTP/1.1 and HTTP/2. Needs UDP on the HTTPS
-    # port reachable as well as TCP.
+    # Offer HTTP/3 (QUIC) alongside HTTP/1.1 and HTTP/2. dash publishes the
+    # HTTPS port for UDP as well as TCP, on every bind IP, and the port holder
+    # publishes it when `port_holder` is on. A cloud firewall or security group
+    # must allow UDP on that port too.
+    #
+    # dash-proxy advertises HTTP/3 as `Alt-Svc: h3=":443"`, whatever
+    # `https_port` is, so clients must reach UDP 443. dash warns when
+    # `https_port` is not 443.
+    #
+    # PROXY protocol cannot carry UDP, so behind `proxy_protocol` HTTP/3 clients
+    # lose their real address. dash-proxy warns about this at boot.
+    #
+    # QUIC throughput benefits from a larger `net.core.rmem_max` on the host.
+    #
+    # Turning HTTP/3 on (or changing a port) on a host already on `port_holder`
+    # rebuilds the holder, with a brief gap, because Docker fixes a container's
+    # published ports when it is created. During a later zero-downtime handoff,
+    # in-flight QUIC connections may reset and clients reconnect.
     #
     # Defaults to false:
     http3: true

@@ -38,8 +38,13 @@ class Dash::Configuration::Proxy::Run
   # docker label, and hashing secret material into a world-readable label buys
   # an offline guessing target for nothing. Rotating a credential's value or
   # the store URL still needs an explicit `dash proxy reboot`.
+  #
+  # Under port_holder the published ports live on the holder, not in
+  # docker_options_args, so the holder's args ride along: a port change there
+  # has to reboot the proxy for Cli::Proxy::Reboot to notice the holder no
+  # longer matches.
   def config_digest
-    self.class.digest(image, run_command, *docker_options_args, *secret_names)
+    self.class.digest(image, run_command, *docker_options_args, *(holder_docker_args if port_holder?), *secret_names)
   end
 
   def acme
@@ -66,16 +71,46 @@ class Dash::Configuration::Proxy::Run
     run_config.fetch("bind_ips", nil)
   end
 
+  # HTTP/3 is QUIC, so it needs the HTTPS port published for UDP as well as
+  # TCP. Without it dash-proxy still advertises h3 on every HTTPS response while
+  # Docker forwards none of the packets.
   def publish_args
     if publish?
       (bind_ips || [ nil ]).map do |bind_ip|
         bind_ip = format_bind_ip(bind_ip)
-        publish_http = [ bind_ip, http_port, DEFAULT_HTTP_PORT ].compact.join(":")
-        publish_https = [ bind_ip, https_port, DEFAULT_HTTPS_PORT ].compact.join(":")
 
-        argumentize "--publish", [ publish_http, publish_https ]
+        argumentize "--publish", published_ports.map { |host_port, container_port, protocol|
+          [ bind_ip, host_port, container_port ].compact.join(":") + (protocol == "udp" ? "/udp" : "")
+        }
       end.join(" ")
     end
+  end
+
+  # What publish_args publishes, the way `docker inspect` reports a container's
+  # HostConfig.PortBindings: [container port/protocol, host IP, host port],
+  # sorted. Cli::Proxy::Reboot compares the two to tell whether a running port
+  # holder still publishes what the configuration asks for.
+  def port_bindings
+    return [] unless publish?
+
+    (bind_ips || [ nil ]).flat_map do |bind_ip|
+      host_ip = bind_ip.to_s.delete_prefix("[").delete_suffix("]")
+
+      published_ports.map { |host_port, container_port, protocol| [ "#{container_port}/#{protocol}", host_ip, host_port.to_s ] }
+    end.sort
+  end
+
+  # `flags` reaches dash-proxy too: `true` as the bare `--http3`, any other
+  # value as `--http3 "<value>"`, which its run command reads as the bare flag
+  # plus an ignored argument. Either way HTTP/3 is on.
+  def http3?
+    run_config["http3"].present? || flags.key?(:http3)
+  end
+
+  # dash-proxy advertises `Alt-Svc: h3=":443"` - the HTTPS port inside its
+  # container - whatever https_port the host publishes it on.
+  def http3_advertises_unpublished_port?
+    http3? && https_port != DEFAULT_HTTPS_PORT
   end
 
   def log_max_size
@@ -328,6 +363,15 @@ class Dash::Configuration::Proxy::Run
 
     def secrets_args
       argumentize "--env-file", secrets_path if secrets?
+    end
+
+    # [host port, container port, protocol] for each port the proxy publishes.
+    def published_ports
+      [
+        [ http_port, DEFAULT_HTTP_PORT, "tcp" ],
+        [ https_port, DEFAULT_HTTPS_PORT, "tcp" ],
+        *([ [ https_port, DEFAULT_HTTPS_PORT, "udp" ] ] if http3?)
+      ]
     end
 
     def format_bind_ip(ip)

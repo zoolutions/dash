@@ -229,6 +229,16 @@ class Dash::Commands::Proxy < Dash::Commands::Base
     combine docker(:container, :start, proxy_run_config.holder_container_name), run_holder, by: "||"
   end
 
+  # Published ports are fixed when a container is created, so this is what the
+  # holder actually publishes - compared with Proxy::Run#port_bindings.
+  def holder_port_bindings
+    docker :inspect, proxy_run_config.holder_container_name, "--format", "'{{json .HostConfig.PortBindings}}'"
+  end
+
+  def remove_holder
+    docker :container, :rm, "--force", proxy_run_config.holder_container_name
+  end
+
   def holder_container_id
     container_id_for(container_name: proxy_run_config.holder_container_name, only_running: true)
   end

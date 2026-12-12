@@ -199,6 +199,13 @@ class CommandsProxyTest < ActiveSupport::TestCase
       new_command.run.join(" ")
   end
 
+  test "http3 run config publishes UDP on the HTTPS port" do
+    @config[:proxy] = { "run" => { "http3" => true } }
+    assert_equal \
+      "docker run --name dash-proxy --network dash --detach --restart unless-stopped --volume dash-proxy-config:/home/dash-proxy/.config/dash-proxy --volume $PWD/.dash/proxy/apps-config:/home/dash-proxy/.apps-config --publish 80:80 --publish 443:443 --publish 443:443/udp --log-opt max-size=10m ghcr.io/zoolutions/dash-proxy:#{Dash::Configuration::Proxy::Run::MINIMUM_VERSION} dash-proxy run --recheck-targets-on-restore --http3",
+      new_command.run.join(" ")
+  end
+
   test "log_max_size run config" do
     @config[:proxy] = { "run" => { "log_max_size" => "50m" } }
     assert_equal \
@@ -345,6 +352,36 @@ class CommandsProxyTest < ActiveSupport::TestCase
     assert_equal \
       "docker run --name dash-proxy-net --network dash --detach --restart unless-stopped --publish 80:80 --publish 443:443 --log-opt max-size=10m ghcr.io/zoolutions/dash-proxy:#{Dash::Configuration::Proxy::Run::MINIMUM_VERSION} dash-proxy hold",
       new_command.run_holder.join(" ")
+  end
+
+  test "run_holder with http3 publishes UDP on the HTTPS port" do
+    @config[:proxy] = { "run" => { "port_holder" => true, "http3" => true } }
+    assert_equal \
+      "docker run --name dash-proxy-net --network dash --detach --restart unless-stopped --publish 80:80 --publish 443:443 --publish 443:443/udp --log-opt max-size=10m ghcr.io/zoolutions/dash-proxy:#{Dash::Configuration::Proxy::Run::MINIMUM_VERSION} dash-proxy hold",
+      new_command.run_holder.join(" ")
+  end
+
+  test "holder_port_bindings" do
+    @config[:proxy] = { "run" => { "port_holder" => true } }
+    assert_equal \
+      "docker inspect dash-proxy-net --format '{{json .HostConfig.PortBindings}}'",
+      new_command.holder_port_bindings.join(" ")
+  end
+
+  test "PortBindings parses docker inspect into Proxy::Run#port_bindings' shape" do
+    assert_equal [ [ "443/tcp", "", "443" ], [ "443/udp", "::1", "443" ], [ "80/tcp", "0.0.0.0", "80" ], [ "80/tcp", "127.0.0.1", "80" ] ],
+      Dash::Commands::Proxy::PortBindings.parse(<<~JSON)
+        {"443/tcp":[{"HostIp":"","HostPort":"443"}],"443/udp":[{"HostIp":"::1","HostPort":"443"}],"80/tcp":[{"HostIp":"0.0.0.0","HostPort":"80"},{"HostIp":"127.0.0.1","HostPort":"80"}]}
+      JSON
+    assert_equal [], Dash::Commands::Proxy::PortBindings.parse("{}")
+    assert_equal [], Dash::Commands::Proxy::PortBindings.parse("null")
+  end
+
+  test "remove_holder" do
+    @config[:proxy] = { "run" => { "port_holder" => true } }
+    assert_equal \
+      "docker container rm --force dash-proxy-net",
+      new_command.remove_holder.join(" ")
   end
 
   test "start_holder_or_run" do

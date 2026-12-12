@@ -111,6 +111,70 @@ class ConfigurationProxyRunTest < ActiveSupport::TestCase
     assert_match "--reuse-port", run.run_command
   end
 
+  test "http3 also publishes UDP on the HTTPS port" do
+    run = run_config("http3" => true)
+
+    assert_equal "--publish 80:80 --publish 443:443 --publish 443:443/udp", run.publish_args
+  end
+
+  test "http3 publishes UDP once per bind IP" do
+    run = run_config("http3" => true, "bind_ips" => [ "0.0.0.0", "127.0.0.1" ])
+
+    assert_equal "--publish 0.0.0.0:80:80 --publish 0.0.0.0:443:443 --publish 0.0.0.0:443:443/udp " \
+      "--publish 127.0.0.1:80:80 --publish 127.0.0.1:443:443 --publish 127.0.0.1:443:443/udp", run.publish_args
+  end
+
+  test "http3 publishes UDP from a custom https_port" do
+    assert_match "--publish 8443:443/udp", run_config("http3" => true, "https_port" => 8443).publish_args
+  end
+
+  test "no UDP publish without http3" do
+    assert_no_match(%r{/udp}, run_config({}).publish_args)
+    assert_no_match(%r{/udp}, run_config("http3" => false).publish_args)
+  end
+
+  test "http3 under port_holder publishes UDP from the holder only" do
+    run = run_config("http3" => true, "port_holder" => true)
+
+    assert_match "--publish 443:443/udp", run.holder_docker_args.join(" ")
+    assert_no_match(/--publish/, run.docker_options_args.join(" "))
+  end
+
+  # flags passes `true` as the bare `--http3`, and any other value as
+  # `--http3 "<value>"`, which dash-proxy's run command reads as the bare flag
+  # plus an ignored argument - so even "false" turns HTTP/3 on there.
+  test "http3 passed through flags publishes UDP too" do
+    [ true, "true", "false" ].each do |value|
+      run = run_config("flags" => { "http3" => value })
+
+      assert run.http3?, value.inspect
+      assert_match "--publish 443:443/udp", run.publish_args
+    end
+  end
+
+  test "port_bindings name what the publish args publish, the way docker inspect reports them" do
+    assert_equal [ [ "443/tcp", "", "443" ], [ "80/tcp", "", "80" ] ], run_config({}).port_bindings
+    assert_equal [ [ "443/tcp", "", "8443" ], [ "443/udp", "", "8443" ], [ "80/tcp", "", "80" ] ],
+      run_config("http3" => true, "https_port" => 8443).port_bindings
+    assert_equal [ [ "443/tcp", "::1", "443" ], [ "80/tcp", "::1", "80" ] ], run_config("bind_ips" => [ "::1" ]).port_bindings
+    assert_equal [], run_config("publish" => false).port_bindings
+  end
+
+  # The holder's ports were never part of the digest, so under port_holder a
+  # port change (http3's UDP publish included) never even triggered a reboot.
+  test "config_digest under port_holder changes with the ports the holder publishes" do
+    holder = run_config("port_holder" => true)
+
+    assert_not_equal holder.config_digest, run_config("port_holder" => true, "https_port" => 8443).config_digest
+    assert_not_equal holder.config_digest, run_config("port_holder" => true, "bind_ips" => [ "127.0.0.1" ]).config_digest
+  end
+
+  test "an advertised HTTP/3 port is flagged only when http3 is on and https_port is not 443" do
+    assert run_config("http3" => true, "https_port" => 8443).http3_advertises_unpublished_port?
+    assert_not run_config("http3" => true).http3_advertises_unpublished_port?
+    assert_not run_config("https_port" => 8443).http3_advertises_unpublished_port?
+  end
+
   test "config_digest changes when port_holder flips" do
     config = Dash::Configuration.new(base_deploy)
 
@@ -120,6 +184,10 @@ class ConfigurationProxyRunTest < ActiveSupport::TestCase
   end
 
   private
+    def run_config(run)
+      Dash::Configuration::Proxy::Run.new(Dash::Configuration.new(base_deploy), run_config: run)
+    end
+
     def base_deploy
       {
         service: "app", image: "dhh/app",
