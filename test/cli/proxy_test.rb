@@ -566,6 +566,21 @@ class CliProxyTest < CliTestCase
     end
   end
 
+  # A generation in sync means the digest - which covers the holder's ports -
+  # matched, so boot never tears the holder out from under it.
+  test "boot with port_holder and an undrifted generation never removes the holder" do
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info).returns("")
+    stub_proxy_state "dash-proxy", "abc123 ghcr.io/zoolutions/dash-proxy:#{Dash::Configuration::Proxy::Run::MINIMUM_VERSION} " \
+      "#{Dash::Configuration.create_from(config_file: Pathname.new(File.expand_path("test/fixtures/deploy_with_proxy_http3_port_holder.yml"))).proxy.run.config_digest}"
+    stub_holder_port_bindings '{"443/tcp":[{"HostIp":"","HostPort":"443"}],"80/tcp":[{"HostIp":"","HostPort":"80"}]}', raise_on_non_zero_exit: false
+
+    run_command("boot", fixture: :with_proxy_http3_port_holder).tap do |output|
+      assert_no_match(/rebooting on/, output)
+      assert_no_match(/docker container rm --force dash-proxy-net/, output)
+      assert_match "docker container start dash-proxy-net ||", output
+    end
+  end
+
   test "boot with port_holder and no holder at all just runs one" do
     stub_no_proxy_drift
     stub_holder_port_bindings "", raise_on_non_zero_exit: false
