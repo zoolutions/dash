@@ -7,7 +7,8 @@ class CommandsAppWorkersTest < ActiveSupport::TestCase
       builder: { "arch" => "amd64" },
       servers: {
         "web" => { "hosts" => [ "1.1.1.1" ], "workers" => { "memory" => "900M" } },
-        "thrust" => { "hosts" => [ "1.1.1.2" ], "cmd" => "bin/thrust bin/rails server", "workers" => { "process_pattern" => "worker" } },
+        "thrust" => { "hosts" => [ "1.1.1.2" ], "cmd" => "bin/thrust bin/rails server", "workers" => { "process_pattern" => "worker", "master" => "child" } },
+        "plain" => { "hosts" => [ "1.1.1.4" ], "workers" => { "master" => "pid1" } },
         "jobs" => { "hosts" => [ "1.1.1.3" ], "healthcheck" => false }
       }
     }
@@ -84,17 +85,40 @@ class CommandsAppWorkersTest < ActiveSupport::TestCase
     assert_equal({}, Dash::Commands::App.worker_counts("", pattern: "cluster worker"))
   end
 
-  test "signal_master sends the signal to PID 1 with docker kill" do
-    assert_equal "docker kill --signal=TTIN app-web-123", new_command.signal_master("TTIN", container: "app-web-123").join(" ")
+  test "signal_master with master: pid1 sends the signal to PID 1 with docker kill" do
+    assert_equal "docker kill --signal=TTIN app-plain-123", new_command(role: "plain", host: "1.1.1.4").signal_master("TTIN", container: "app-plain-123").join(" ")
   end
 
-  test "signal_master sends the signal to the oldest child of PID 1 under a supervisor" do
+  test "signal_master with master: child sends the signal to the oldest child of PID 1" do
     command = new_command(role: "thrust", host: "1.1.1.2").signal_master("TTOU", container: "app-thrust-123").join(" ")
 
     assert command.start_with?("docker exec app-thrust-123 sh -c '"), command
     assert_match "sort -n", command
     assert_match "^PPid:[[:space:]]+1$", command
-    assert_match "kill -s TTOU $p", command
+    assert_match "t=$c;", command
+    assert_match "SigCgt", command
+    assert_match "$(( 0x$m >> 21 & 1 ))", command
+    assert_match "does not catch TTOU", command
+    assert_match "kill -s TTOU $t", command
+    assert_match "no child of PID 1 to signal", command
+    assert_no_match "docker-init", command
+    assert_not_includes command.delete_prefix("docker exec app-thrust-123 sh -c '").delete_suffix("'"), "'", "a quote would be rewritten by Base#shell"
+  end
+
+  test "signal_master with master: auto goes down from PID 1 past every supervisor in one docker exec" do
+    command = new_command.signal_master("TTIN", container: "app-web-123").join(" ")
+
+    assert command.start_with?("docker exec app-web-123 sh -c '"), command
+    assert_match "p=1;", command
+    assert_match "/proc/$p/comm", command
+    assert_match "tr \"\\000\" \"\\n\" < /proc/$p/cmdline", command
+    assert_match "case \"$n\" in thrust|thruster|tini|dumb-init|docker-init) ;;", command
+    assert_match "^PPid:[[:space:]]+$p$", command
+    assert_match "t=$p;", command
+    assert_match "$(( 0x$m >> 20 & 1 ))", command
+    assert_match "kill -s TTIN $t", command
+    assert_equal 1, command.scan("docker ").size, command
+    assert_not_includes command.delete_prefix("docker exec app-web-123 sh -c '").delete_suffix("'"), "'", "a quote would be rewritten by Base#shell"
   end
 
   test "wait_for_workers waits on the host until the count matches, then prints it" do

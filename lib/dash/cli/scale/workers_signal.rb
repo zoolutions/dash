@@ -67,21 +67,29 @@ class Dash::Cli::Scale::WorkersSignal
       end
     end
 
-    # A PID 1 that took the signals and changed nothing is most likely a supervisor the
-    # image's own CMD runs, which dash cannot see in deploy.yml.
+    # A PID 1 that took the signals and changed nothing is most likely a supervisor: with
+    # `master: pid1` any of them, with `master: auto` one it does not know by name.
     def master_hint(reached, current)
-      if role.workers.master == "pid1" && reached == current
-        "; if PID 1 is a supervisor (the image's CMD runs Thruster or tini), set workers/master: child"
+      return unless reached == current
+
+      case role.workers.master
+      when "pid1"
+        "; if PID 1 is a supervisor (the image's CMD runs Thruster or tini), set workers/master: auto"
+      when "auto"
+        supervisors = Dash::Configuration::Role::Workers::SUPERVISORS.to_sentence(two_words_connector: " or ", last_word_connector: " or ")
+        "; if the app server is the direct child of a PID 1 other than #{supervisors}, set workers/master: child"
       end
     end
 
-    # A signal that cannot be delivered (the container is gone, or `master: child` found
-    # no child of PID 1) leaves the host to a re-boot.
+    # A signal that cannot be delivered (the container is gone, the image has no sh, or
+    # `master: child` or `auto` found no child of a supervisor or a process that does not
+    # catch it) leaves the host to a re-boot.
     def send_signals(sshkit, app, host, container, signal, times)
       times.times { sshkit.execute(*app.signal_master(signal, container: container)) }
       true
     rescue SSHKit::Command::Failed => e
-      sshkit.warn "Could not send #{signal} to #{container} on #{host}: #{e.message.strip}"
+      message = e.message.strip
+      sshkit.warn "Could not send #{signal} to #{container} on #{host}: #{message}#{"; the image has no sh, so set workers/master: pid1" if message.match?(/executable file .*not found/)}"
       false
     end
 end

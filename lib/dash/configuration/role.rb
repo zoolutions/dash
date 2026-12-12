@@ -45,7 +45,6 @@ class Dash::Configuration::Role
     if (workers_config = specializations["workers"])
       @workers = Dash::Configuration::Role::Workers.new \
         workers_config: workers_config,
-        cmd: cmd,
         context: "servers/#{name}/workers"
     end
 

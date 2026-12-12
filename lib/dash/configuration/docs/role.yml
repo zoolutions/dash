@@ -118,17 +118,23 @@ servers:
     # a `headroom` that leaves room for each other.
     #
     # `dash scale workers <role> <count>` changes the count of the running containers with
-    # the app server's own signals (`signals/up` and `signals/down`, `docker kill --signal`),
-    # without a second container, after checking the added workers fit what the host has
-    # free. It records the count on each host, and every later deploy boots with it,
-    # clamped to `min`, `max` and the fit; `dash scale workers <role> auto` forgets it, so
-    # deploys size each host afresh. `signals: false` re-boots each host's containers at the
-    # running version instead, one host at a time; so does a container that does not answer.
+    # the app server's own signals (`signals/up` and `signals/down`, sent to `master`; KILL
+    # and STOP are refused, since no process can catch them), without a second container,
+    # after checking the added workers fit what the host has free. It records the count on
+    # each host, and every later deploy boots with it, clamped to `min`, `max` and the fit;
+    # `dash scale workers <role> auto` forgets it, so deploys size each host afresh; the
+    # running containers keep their count until then. `signals: false` re-boots each host's
+    # containers at the running version instead, one host at a time; so does a container
+    # that does not answer or cannot be signalled.
     # `process_pattern` is how dash counts live workers in `docker top`, and `master` is the
-    # process the signals go to: `pid1`, or `child` (the oldest child of PID 1) when a
-    # supervisor such as Thruster or tini is PID 1 - the default when `cmd` starts with one.
-    # dash reads only `cmd`, not the image's own CMD: set `master: child` when the image
-    # starts the app server under a supervisor.
+    # process the signals go to. `auto` (the default) reads PID 1's name inside the
+    # container when it signals and, while that names a supervisor (thrust, thruster, tini,
+    # dumb-init, docker-init), goes down to its oldest child, so a Rails image's
+    # `CMD ["./bin/thrust", ...]` or `docker run --init` needs nothing set. `child` always
+    # signals the oldest child of PID 1 (a supervisor auto does not know by name); `pid1`
+    # signals PID 1 with `docker kill`, for an image without `sh` (which `auto` and `child`
+    # need) whose PID 1 is the app server itself: a wrapper at PID 1 would get the signals.
+    # `auto` and `child` never signal a process that does not catch the signal.
     #
     # Before booting a host, the deploy reads its `MemAvailable`. When the new containers'
     # need (without the overlap, which `MemAvailable` already holds) does not fit in it less
@@ -150,7 +156,7 @@ servers:
         up: TTIN
         down: TTOU
       process_pattern: cluster worker
-      master: pid1
+      master: auto
 
     # Drain
     #

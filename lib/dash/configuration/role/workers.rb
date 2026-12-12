@@ -9,17 +9,30 @@ class Dash::Configuration::Role::Workers
   UNITS = { "" => 1, "K" => 1024, "M" => 1024**2, "G" => 1024**3, "T" => 1024**4 }
   SIZE = /\A(\d+(?:\.\d+)?)\s*([KMGT]?)B?\z/i
   ENV_NAME = /\A[A-Za-z_][A-Za-z0-9_]*\z/
-  MASTERS = %w[ pid1 child ]
+  MASTERS = %w[ pid1 child auto ]
 
-  # A `cmd` starting with one of these runs the app server as the child of PID 1, which is
-  # where its signals have to go. Only `cmd` in deploy.yml is read, never the image's CMD.
-  SUPERVISORS = %w[ thrust thruster tini dumb-init ]
+  # Processes that run the app server as their child and do not pass worker signals on.
+  # `master: auto` reads the name of PID 1 inside the container at signal time and, while
+  # it is one of these, goes down to its oldest child (`docker run --init` puts docker-init
+  # above Thruster above Puma).
+  SUPERVISORS = %w[ thrust thruster tini dumb-init docker-init ]
 
   DEFAULT_SIGNALS = { "up" => "TTIN", "down" => "TTOU" }
+  UNCATCHABLE_SIGNALS = %w[ KILL STOP ]
+
+  # The Linux numbers of the signals docker can send, for reading a process's SigCgt mask
+  # inside the container: dash's `kill -l` cannot turn a name into a number.
+  LINUX_SIGNAL_NUMBERS = {
+    "HUP" => 1, "INT" => 2, "QUIT" => 3, "ILL" => 4, "TRAP" => 5, "ABRT" => 6, "IOT" => 6, "BUS" => 7,
+    "FPE" => 8, "KILL" => 9, "USR1" => 10, "SEGV" => 11, "USR2" => 12, "PIPE" => 13, "ALRM" => 14,
+    "TERM" => 15, "STKFLT" => 16, "CHLD" => 17, "CONT" => 18, "STOP" => 19, "TSTP" => 20, "TTIN" => 21,
+    "TTOU" => 22, "URG" => 23, "XCPU" => 24, "XFSZ" => 25, "VTALRM" => 26, "PROF" => 27, "WINCH" => 28,
+    "IO" => 29, "POLL" => 29, "PWR" => 30, "SYS" => 31
+  }
 
   attr_reader :env, :per_cpu, :memory, :base_memory, :headroom, :min, :max, :process_pattern, :master, :context
 
-  def initialize(workers_config:, cmd:, context:)
+  def initialize(workers_config:, context:)
     @config = workers_config
     @context = context
 
@@ -33,7 +46,7 @@ class Dash::Configuration::Role::Workers
     @max = @config.key?("max") ? integer("max", nil) : nil
     @signals = signals_value
     @process_pattern = string("process_pattern", "cluster worker")
-    @master = master_value(cmd)
+    @master = master_value
 
     validate!
   end
@@ -155,16 +168,15 @@ class Dash::Configuration::Role::Workers
 
     def signal_name(direction, signal)
       name = signal.to_s.upcase.delete_prefix("SIG")
-      Dash::Configuration::Role::Drain::SIGNALS.include?(name) ? name : error("signals/#{direction}", "#{signal} is not a signal docker can send")
+      error "signals/#{direction}", "#{signal} is not a signal docker can send" unless Dash::Configuration::Role::Drain::SIGNALS.include?(name)
+      error "signals/#{direction}", "#{signal} cannot be caught, so no app server scales on it" if UNCATCHABLE_SIGNALS.include?(name)
+
+      name
     end
 
-    def master_value(cmd)
-      value = @config.fetch("master") { supervised?(cmd) ? "child" : "pid1" }.to_s
-      MASTERS.include?(value) ? value : error("master", "must be pid1 or child")
-    end
-
-    def supervised?(cmd)
-      SUPERVISORS.include?(File.basename(cmd.to_s.split.first.to_s))
+    def master_value
+      value = @config.fetch("master", "auto").to_s
+      MASTERS.include?(value) ? value : error("master", "must be pid1, child or auto")
     end
 
     def error(key, message)

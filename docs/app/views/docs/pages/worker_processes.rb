@@ -129,12 +129,20 @@ class Views::Docs::Pages::WorkerProcesses < DocsUI::Page
         pool member started after the change, boots its computed count, and one
         that was down when you ran `auto` keeps its record.
 
-        Puma, Unicorn and Pitchfork all answer TTIN and TTOU. When PID 1 is a
-        supervisor such as Thruster or tini, which does not pass them on, set
-        `master: child`: dash then signals the oldest child of PID 1, found
-        through `/proc` inside the container. It is the default when `cmd` in
-        deploy.yml starts with one; dash does not read the image's own CMD, so
-        an image that starts its server under Thruster needs it set by hand.
+        Puma, Unicorn and Pitchfork all answer TTIN and TTOU, but a supervisor
+        such as Thruster or tini does not pass them on. With `master: auto`, the
+        default, dash reads PID 1's name through `/proc` inside the container
+        each time it signals and, while that names a supervisor (`thrust`,
+        `thruster`, `tini`, `dumb-init`, `docker-init`), goes down to its oldest
+        child. A Rails image's `CMD ["./bin/thrust", "./bin/rails", "server"]`,
+        `docker run --init`, or both at once, need nothing set. Set
+        `master: child` for a supervisor dash does not know by name (it signals
+        the oldest child of PID 1). `auto` and `child` need `sh` in the image to
+        read the process tree; an image without it sets `master: pid1`, which
+        signals PID 1 with `docker kill` and so works only when the app server
+        itself is PID 1.
+        `auto` and `child` send nothing to a process that does not catch the
+        signal, since it would stop or kill a wrapper; that host is re-booted.
         `process_pattern` is the text dash counts workers by (Puma's
         `cluster worker` by default).
 
