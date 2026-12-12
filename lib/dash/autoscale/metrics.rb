@@ -25,7 +25,10 @@ class Dash::Autoscale::Metrics
         decision.reasons.each { |reason| @decisions[[ decision.role, decision.action, reason ]] += 1 }
         @signals[decision.role] = decision.inputs[:signal]
         @guards[decision.role] = decision.inputs[:guards].to_a
-        @workers[decision.role] = decision.inputs[:workers].to_h.filter_map { |host, read| [ host, read[:live].max ] if read[:live].to_a.all?(Integer) && read[:live].any? }
+        @workers[decision.role] = decision.inputs[:workers].to_h.filter_map do |host, read|
+          live = read[:live].to_a
+          [ host, live.max ] if live.any? && live.all? { |count| count.is_a?(Integer) && count.positive? }
+        end
       end
 
       members.each { |role, states| @members[role] = states.tally }
