@@ -54,7 +54,16 @@ class Dash::Cli::Proxy < Dash::Cli::Base
             execute *proxy.remove_proxy_secrets_file, raise_on_non_zero_exit: false
           end
 
-          execute *proxy.start_holder_or_run if proxy.port_holder?
+          if proxy.port_holder?
+            # With no generation there is no drift, so the reboot path never
+            # sees the holder: a stale one would come back publishing the old
+            # ports. With a generation, the digest covers the holder's ports.
+            unless drift.container_exists?
+              holder = Dash::Cli::Proxy::Holder.new(host, self)
+              execute *proxy.remove_holder if holder.exists? && holder.stale?
+            end
+            execute *proxy.start_holder_or_run
+          end
           execute *proxy.start_or_run(digest: drift.expected_digest)
         end
       end

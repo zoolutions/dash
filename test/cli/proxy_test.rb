@@ -466,9 +466,11 @@ class CliProxyTest < CliTestCase
     SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
       .with(:docker, :container, :ls, "--filter", "'name=^dash-proxy$'", "--quiet", raise_on_non_zero_exit: false)
       .returns("abc123")
+    stub_holder_port_bindings '{"443/tcp":[{"HostIp":"","HostPort":"443"}],"80/tcp":[{"HostIp":"","HostPort":"80"}]}'
 
     run_command("boot", fixture: :with_proxy_port_holder).tap do |output|
       assert_match "Handing off dash-proxy on 1.1.1.1 to a new generation (zero downtime)...", output
+      assert_no_match(/Republishing/, output)
       assert_match_with_digest "docker run --name dash-proxy-next --network container:dash-proxy-net --detach --restart unless-stopped --volume dash-proxy-config:/home/dash-proxy/.config/dash-proxy --label org.dash.proxy-config-digest=DIGEST --volume $PWD/.dash/proxy/apps-config:/home/dash-proxy/.apps-config --log-opt max-size=10m ghcr.io/zoolutions/dash-proxy:#{Dash::Configuration::Proxy::Run::MINIMUM_VERSION} dash-proxy run --recheck-targets-on-restore --reuse-port on 1.1.1.1", output
       assert_match "docker update --restart=no dash-proxy on 1.1.1.1", output
       assert_match "docker exec dash-proxy dash-proxy drain --drain-timeout=30s on 1.1.1.1", output
@@ -482,6 +484,52 @@ class CliProxyTest < CliTestCase
       assert_operator output.index("docker update --restart=no dash-proxy on 1.1.1.1"),
         :<, output.index("docker exec dash-proxy dash-proxy drain")
     end
+  end
+
+  # Docker fixes a container's published ports when it is created, and the
+  # holder outlives every generation - so turning on http3 (or moving a port)
+  # on a host already on port_holder only takes effect by rebuilding it.
+  test "boot with drifted port_holder proxy rebuilds a holder whose published ports differ" do
+    Object.any_instance.stubs(:sleep)
+    stub_proxy_drift
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
+      .with(:docker, :container, :ls, "--filter", "'name=^dash-proxy-net$'", "--quiet", raise_on_non_zero_exit: false)
+      .returns("holder123")
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
+      .with(:docker, :container, :ls, "--filter", "'name=^dash-proxy$'", "--quiet", raise_on_non_zero_exit: false)
+      .returns("abc123")
+    stub_holder_port_bindings '{"443/tcp":[{"HostIp":"","HostPort":"443"}],"80/tcp":[{"HostIp":"","HostPort":"80"}]}'
+
+    run_command("boot", fixture: :with_proxy_http3_port_holder).tap do |output|
+      assert_match "Republishing the dash-proxy port holder on 1.1.1.1 (brief gap)...", output
+      assert_match "docker container stop --time 40 dash-proxy on 1.1.1.1", output
+      assert_match "docker container rm --force dash-proxy-net on 1.1.1.1", output
+      assert_match "docker run --name dash-proxy-net --network dash --detach --restart unless-stopped --publish 80:80 --publish 443:443 --publish 443:443/udp --log-opt max-size=10m ghcr.io/zoolutions/dash-proxy:#{Dash::Configuration::Proxy::Run::MINIMUM_VERSION} dash-proxy hold on 1.1.1.1", output
+      assert_match_with_digest "docker run --name dash-proxy --network container:dash-proxy-net --detach --restart unless-stopped --volume dash-proxy-config:/home/dash-proxy/.config/dash-proxy --label org.dash.proxy-config-digest=DIGEST --volume $PWD/.dash/proxy/apps-config:/home/dash-proxy/.apps-config --log-opt max-size=10m ghcr.io/zoolutions/dash-proxy:#{Dash::Configuration::Proxy::Run::MINIMUM_VERSION} dash-proxy run --recheck-targets-on-restore --http3 --reuse-port on 1.1.1.1", output
+      assert_no_match(/Handing off/, output)
+
+      # The generation lives in the holder's network namespace: it goes first,
+      # and the new holder exists before the new generation joins it.
+      assert_operator output.index("docker container stop --time 40 dash-proxy on"), :<, output.index("docker container rm --force dash-proxy-net")
+      assert_operator output.index("docker container rm --force dash-proxy-net"), :<, output.index("docker run --name dash-proxy-net")
+      assert_operator output.index("docker run --name dash-proxy-net"), :<, output.index("docker run --name dash-proxy --network container:dash-proxy-net")
+    end
+  end
+
+  # The holder is known to be running here, so an inspect that fails is a
+  # failure, not a holder that matches: handing off would keep stale ports.
+  test "reboot with port_holder stops when the holder's ports cannot be read" do
+    Object.any_instance.stubs(:sleep)
+    stub_proxy_drift
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
+      .with(:docker, :container, :ls, "--filter", "'name=^dash-proxy-net$'", "--quiet", raise_on_non_zero_exit: false)
+      .returns("holder123")
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
+      .with(:docker, :inspect, "dash-proxy-net", "--format", "'{{json .HostConfig.PortBindings}}'")
+      .raises(SSHKit::Command::Failed, "Cannot connect to the Docker daemon")
+
+    error = assert_raises(SSHKit::Runner::ExecuteError) { run_command("boot", fixture: :with_proxy_http3_port_holder) }
+    assert_match "Cannot connect to the Docker daemon", error.message
   end
 
   test "boot with drifted port_holder proxy and no holder migrates with a brief gap" do
@@ -502,10 +550,63 @@ class CliProxyTest < CliTestCase
 
   test "boot with port_holder ensures the holder before starting the proxy" do
     stub_no_proxy_drift
+    stub_holder_exists ""
 
     run_command("boot", fixture: :with_proxy_port_holder).tap do |output|
       assert_match "docker container start dash-proxy-net || docker run --name dash-proxy-net --network dash --detach --restart unless-stopped --publish 80:80 --publish 443:443 --log-opt max-size=10m ghcr.io/zoolutions/dash-proxy:#{Dash::Configuration::Proxy::Run::MINIMUM_VERSION} dash-proxy hold on 1.1.1.1", output
       assert_match "docker container start dash-proxy || docker run --name dash-proxy --network container:dash-proxy-net", output
+    end
+  end
+
+  # No generation means no drift, so the reboot path never sees the holder:
+  # boot itself must not start a holder that publishes yesterday's ports
+  # (dash proxy remove leaves the holder; http3 turned on since).
+  test "boot with port_holder and no generation replaces a holder whose published ports differ" do
+    stub_no_proxy_drift
+    stub_holder_exists "holder123"
+    stub_holder_port_bindings '{"443/tcp":[{"HostIp":"","HostPort":"443"}],"80/tcp":[{"HostIp":"","HostPort":"80"}]}'
+
+    run_command("boot", fixture: :with_proxy_http3_port_holder).tap do |output|
+      assert_match "docker container rm --force dash-proxy-net on 1.1.1.1", output
+      assert_match "docker container start dash-proxy-net || docker run --name dash-proxy-net --network dash --detach --restart unless-stopped --publish 80:80 --publish 443:443 --publish 443:443/udp", output
+      assert_operator output.index("docker container rm --force dash-proxy-net"), :<, output.index("docker container start dash-proxy-net")
+    end
+  end
+
+  test "boot with port_holder and no generation keeps a holder that publishes the configured ports" do
+    stub_no_proxy_drift
+    stub_holder_exists "holder123"
+    stub_holder_port_bindings '{"443/tcp":[{"HostIp":"","HostPort":"443"}],"443/udp":[{"HostIp":"","HostPort":"443"}],"80/tcp":[{"HostIp":"","HostPort":"80"}]}'
+
+    run_command("boot", fixture: :with_proxy_http3_port_holder).tap do |output|
+      assert_no_match(/docker container rm --force dash-proxy-net/, output)
+      assert_match "docker container start dash-proxy-net ||", output
+    end
+  end
+
+  # A generation in sync means the digest - which covers the holder's ports -
+  # matched, so boot never tears the holder out from under it.
+  test "boot with port_holder and an undrifted generation never removes the holder" do
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info).returns("")
+    stub_proxy_state "dash-proxy", "abc123 ghcr.io/zoolutions/dash-proxy:#{Dash::Configuration::Proxy::Run::MINIMUM_VERSION} " \
+      "#{Dash::Configuration.create_from(config_file: Pathname.new(File.expand_path("test/fixtures/deploy_with_proxy_http3_port_holder.yml"))).proxy.run.config_digest}"
+    stub_holder_exists "holder123"
+    stub_holder_port_bindings '{"443/tcp":[{"HostIp":"","HostPort":"443"}],"80/tcp":[{"HostIp":"","HostPort":"80"}]}'
+
+    run_command("boot", fixture: :with_proxy_http3_port_holder).tap do |output|
+      assert_no_match(/rebooting on/, output)
+      assert_no_match(/docker container rm --force dash-proxy-net/, output)
+      assert_match "docker container start dash-proxy-net ||", output
+    end
+  end
+
+  test "boot with port_holder and no holder at all just runs one" do
+    stub_no_proxy_drift
+    stub_holder_exists ""
+
+    run_command("boot", fixture: :with_proxy_http3_port_holder).tap do |output|
+      assert_no_match(/docker container rm --force dash-proxy-net/, output)
+      assert_match "docker container start dash-proxy-net ||", output
     end
   end
 
@@ -1741,6 +1842,20 @@ class CliProxyTest < CliTestCase
         .sub(/(docker container start dash-proxy \|\| echo \$\(cat \.dash\/proxy\/options ).*(\| xargs docker run ).*/,
           "docker container start dash-proxy || echo $(cat .dash/proxy/options ...) | xargs docker run ...")
         .sub(/\A\/usr\/bin\/env /, "")
+    end
+
+    def stub_holder_port_bindings(output)
+      SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
+        .with(:docker, :inspect, "dash-proxy-net", "--format", "'{{json .HostConfig.PortBindings}}'")
+        .returns(output)
+    end
+
+    # Running or stopped: `docker container ls --all`, which exits 0 whether or
+    # not it matched, so only a genuine failure raises.
+    def stub_holder_exists(output)
+      SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
+        .with(:docker, :container, :ls, "--all", "--filter", "'name=^dash-proxy-net$'", "--quiet")
+        .returns(output)
     end
 
     # The one inspect a boot makes about the running container: id, image tag and config

@@ -197,6 +197,28 @@ class ConfigurationProxyRunFlagsTest < ActiveSupport::TestCase
     assert_no_match(/proxy_protocol is enabled without/, out)
   end
 
+  # dash-proxy advertises `Alt-Svc: h3=":443"`, the port inside its container,
+  # whatever https_port the host publishes. A load balancer forwarding UDP 443
+  # makes that right, so it is a warning rather than an error.
+  test "http3 on a non-443 https_port warns that Alt-Svc advertises 443" do
+    out = stderred { proxy_config("http3" => true, "https_port" => 8443) }
+
+    assert_match "Host(s) 1.1.1.1: http3 is on with an https_port other than 443", out
+    assert_match "Alt-Svc: h3=\":443\"", out
+  end
+
+  test "http3 on 443 does not warn" do
+    assert_no_match(/http3 is on with/, stderred { proxy_config("http3" => true) })
+  end
+
+  test "a non-443 https_port without http3 does not warn" do
+    assert_no_match(/http3 is on with/, stderred { proxy_config("https_port" => 8443) })
+  end
+
+  test "http3 passed through flags warns the same way" do
+    assert_match "http3 is on with", stderred { proxy_config("flags" => { "http3" => true }, "https_port" => 8443) }
+  end
+
   private
     def run_config(run)
       Dash::Configuration::Proxy::Run.new Dash::Configuration.new(@deploy), run_config: run

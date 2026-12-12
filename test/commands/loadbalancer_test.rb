@@ -69,6 +69,14 @@ class CommandsLoadbalancerTest < ActiveSupport::TestCase
     assert_match "--publish 80:80 --publish 443:443", command
   end
 
+  test "run publishes UDP on the HTTPS port with http3, with and without port_holder" do
+    [ { "http3" => true }, { "http3" => true, "port_holder" => true } ].each do |run|
+      @config[:proxy]["run"] = run
+
+      assert_match "--publish 80:80 --publish 443:443 --publish 443:443/udp", new_command.run.join(" ")
+    end
+  end
+
   test "run on a proxy host keeps the shared container name and proxy config volume" do
     @config[:proxy]["loadbalancer"] = "1.1.1.1"
 

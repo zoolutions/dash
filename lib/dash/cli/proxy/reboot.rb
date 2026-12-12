@@ -80,7 +80,9 @@ class Dash::Cli::Proxy::Reboot
     # namespace, then drain the old one out.
     def replace_generation
       if holder_running?
-        if generation_running?
+        if Dash::Cli::Proxy::Holder.new(host, sshkit).stale?
+          rebuild_holder
+        elsif generation_running?
           handoff_generation
         else
           execute *proxy.remove_container
@@ -110,6 +112,20 @@ class Dash::Cli::Proxy::Reboot
       info "Migrating dash-proxy on #{host} to the port-holder architecture (brief gap)..."
       execute *proxy.stop(timeout: DASH.config.drain_timeout + 10), raise_on_non_zero_exit: false
       execute *proxy.remove_container
+
+      execute *proxy.run_holder
+      execute *proxy.run(digest: drift.expected_digest)
+    end
+
+    # The holder publishes other ports than the configuration asks for (see
+    # Dash::Cli::Proxy::Holder), and only recreating it changes them. The
+    # generation lives in the holder's network namespace, so it goes too: one
+    # brief gap, as in migrate_to_holder.
+    def rebuild_holder
+      info "Republishing the dash-proxy port holder on #{host} (brief gap)..."
+      execute *proxy.stop(timeout: DASH.config.drain_timeout + 10), raise_on_non_zero_exit: false
+      execute *proxy.remove_container
+      execute *proxy.remove_holder
 
       execute *proxy.run_holder
       execute *proxy.run(digest: drift.expected_digest)
