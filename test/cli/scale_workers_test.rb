@@ -20,6 +20,7 @@ class CliScaleWorkersTest < CliTestCase
 
     run_command("workers", "web", "4").tap do |output|
       assert_equal 2, signals_sent(output, "TTIN", "app-web-123"), output
+      assert_no_match(/docker kill/, output)
       assert_no_match(/TTOU/, output)
       assert_no_match(/docker run/, output)
       assert_match "app-web-123 on 1.1.1.1: 2 → 4 workers", output
@@ -34,6 +35,7 @@ class CliScaleWorkersTest < CliTestCase
 
     run_command("workers", "web", "1").tap do |output|
       assert_equal 2, signals_sent(output, "TTOU", "app-web-123"), output
+      assert_no_match(/docker kill/, output)
       assert_no_match(/TTIN/, output)
     end
   end
@@ -335,6 +337,7 @@ class CliScaleWorkersTest < CliTestCase
       assert_match "needs 1.8 GiB for 2 more workers", output
       assert_match "signalling anyway (boot/memory_check: warn)", output
       assert_equal 2, signals_sent(output, "TTIN")
+      assert_no_match(/docker kill/, output)
     end
   end
 
@@ -356,6 +359,7 @@ class CliScaleWorkersTest < CliTestCase
 
     run_command("workers", "web", "4").tap do |output|
       assert_equal 2, output.scan("docker kill --signal=TTIN app-web-123").size, output
+      assert_no_match(/docker exec app-web/, output)
       assert_match "if PID 1 is a supervisor (the image's CMD runs Thruster or tini), set workers/master: auto", output
     end
   end

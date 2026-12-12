@@ -137,8 +137,10 @@ class Views::Docs::Pages::WorkerProcesses < DocsUI::Page
         child. A Rails image's `CMD ["./bin/thrust", "./bin/rails", "server"]`,
         `docker run --init`, or both at once, need nothing set. Set
         `master: child` for a supervisor dash does not know by name (it signals
-        the oldest child of PID 1), or `master: pid1` for an image without `sh`,
-        which `auto` and `child` need (it signals PID 1 with `docker kill`).
+        the oldest child of PID 1). `auto` and `child` need `sh` in the image to
+        read the process tree; an image without it sets `master: pid1`, which
+        signals PID 1 with `docker kill` and so works only when the app server
+        itself is PID 1.
         `auto` and `child` send nothing to a process that does not catch the
         signal, since it would stop or kill a wrapper; that host is re-booted.
         `process_pattern` is the text dash counts workers by (Puma's
