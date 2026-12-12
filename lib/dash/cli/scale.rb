@@ -31,7 +31,7 @@ class Dash::Cli::Scale < Dash::Cli::Base
   end
 
   desc "workers ROLE COUNT", "Run COUNT worker processes in every container of ROLE, with the app server's signals (or a re-boot at the running version); COUNT auto goes back to the computed count"
-  option :timeout, type: :numeric, default: 30, desc: "Seconds to wait for a container to reach COUNT before its host is re-booted instead"
+  option :timeout, type: :numeric, default: Dash::Cli::Scale::WorkersSignal::DEFAULT_TIMEOUT, desc: "Seconds to wait for a container to reach COUNT before its host is re-booted instead"
   def workers(role_name, count)
     role = scalable_role(role_name)
     return forget_workers(role) if count == "auto"
@@ -46,20 +46,7 @@ class Dash::Cli::Scale < Dash::Cli::Base
       running = running_replicas(role, hosts: hosts).reject { |_host, replicas| replicas.empty? }
       raise Dash::Cli::BootError, "Nothing of #{role} runs on #{hosts.join(", ")} to change, deploy it first" if running.empty?
 
-      containers = running.to_h { |host, replicas| [ host, replicas.to_h { |replica, version| [ role.replica_name(replica, version), version ] } ] }
-      Dash::Cli::Scale::WorkersPreflight.new(self, role, count: count).run!(containers)
-      signal = Dash::Cli::Scale::WorkersSignal.new(self, role, count: count, timeout: options[:timeout]) if role.workers.signals?
-
-      run_hook "pre-scale-workers", role: role.name, hosts: running.keys.join(","), workers: count.to_s
-
-      reboot = signal ? signal.run(containers) : running.keys
-
-      if reboot.any?
-        say "Re-booting #{role} on #{reboot.join(", ")}: #{signal ? "it did not answer its signals" : "signals: false"}", :yellow
-        Dash::Cli::Scale::WorkersReboot.new(self, role, count: count).run(reboot.to_h { |host| [ host, host_version(role, running[host]) ] })
-      end
-
-      run_hook "post-scale-workers", role: role.name, hosts: running.keys.join(","), workers: count.to_s
+      change_workers(role, count, running, timeout: options[:timeout], reboot: true)
       say "#{role} now runs #{count} #{"worker".pluralize(count)} per container on #{running.size} #{"host".pluralize(running.size)}", :magenta
     end
   end
@@ -120,6 +107,27 @@ class Dash::Cli::Scale < Dash::Cli::Base
       DASH.run_directory_ensured_on.delete(member.host) if skipped
     end
 
+    # The autoscaler's worker ladder (Dash::Autoscale::Controller): every container on each
+    # host of `targets` ({ host => workers per container }) to its count, under the deploy
+    # lock, by signal only. A host that does not reach its count fails the change, naming
+    # it: a re-boot would bring back the old and new overlap the ladder exists to avoid.
+    # The hosts in `forget` are back at the count a deploy computes, so their record goes.
+    def autoscale_workers(role, targets, forget: [])
+      raise ArgumentError, "#{role}'s workers take no signals (signals: false), so the autoscaler cannot change them" unless role.workers&.signals?
+
+      modify(lock: true) do
+        running = running_replicas(role, hosts: targets.keys).reject { |_host, replicas| replicas.empty? }
+        if (empty = targets.keys - running.keys).any?
+          raise Dash::Cli::BootError, "Nothing of #{role} runs on #{empty.join(", ")} any more, so its workers cannot change"
+        end
+
+        targets.group_by(&:last).each do |count, pairs|
+          change_workers(role, count, running.slice(*pairs.map(&:first)), timeout: Dash::Cli::Scale::WorkersSignal::DEFAULT_TIMEOUT, reboot: false, forget: forget)
+          say "#{role} now runs #{count} #{"worker".pluralize(count)} per container on #{pairs.map(&:first).join(", ")}", :magenta
+        end
+      end
+    end
+
     # The version names the image, so a container a boot renamed out of the way
     # (`<version>_replaced_<hex>`) still runs `<version>`.
     def host_version(role, replicas)
@@ -159,6 +167,30 @@ class Dash::Cli::Scale < Dash::Cli::Base
         raise ArgumentError, "#{role} runs #{bounds.min} to #{bounds.max} containers on its #{hosts} #{"host".pluralize(hosts)} " \
           "(replicas min #{role.replicas.min}, max #{role.replicas.max} per host), not #{count}"
       end
+    end
+
+    # Every container on the `running` hosts ({ host => { replica => version } }) to `count`
+    # workers: the memory preflight, the pre-hook, the signals, then - for a host that did
+    # not answer them, or every host with `signals: false` - a re-boot when `reboot`, else a
+    # failure naming the hosts; then the post-hook.
+    def change_workers(role, count, running, timeout:, reboot:, forget: [])
+      containers = running.to_h { |host, replicas| [ host, replicas.to_h { |replica, version| [ role.replica_name(replica, version), version ] } ] }
+      Dash::Cli::Scale::WorkersPreflight.new(self, role, count: count).run!(containers)
+      signal = Dash::Cli::Scale::WorkersSignal.new(self, role, count: count, timeout: timeout, forget: forget) if role.workers.signals?
+
+      run_hook "pre-scale-workers", role: role.name, hosts: running.keys.join(","), workers: count.to_s
+
+      unanswered = signal ? signal.run(containers) : running.keys
+
+      if unanswered.any? && !reboot
+        raise Dash::Cli::BootError, "#{role} did not reach #{count} #{"worker".pluralize(count)} per container on #{unanswered.join(", ")} " \
+          "by signal within #{timeout}s, and the autoscaler never re-boots for workers"
+      elsif unanswered.any?
+        say "Re-booting #{role} on #{unanswered.join(", ")}: #{signal ? "it did not answer its signals" : "signals: false"}", :yellow
+        Dash::Cli::Scale::WorkersReboot.new(self, role, count: count).run(unanswered.to_h { |host| [ host, host_version(role, running[host]) ] })
+      end
+
+      run_hook "post-scale-workers", role: role.name, hosts: running.keys.join(","), workers: count.to_s
     end
 
     def ensure_workers_within_bounds(role, count)

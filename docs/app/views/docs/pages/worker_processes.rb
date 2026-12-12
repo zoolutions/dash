@@ -14,6 +14,7 @@ class Views::Docs::Pages::WorkerProcesses < DocsUI::Page
     sizing
     preflight
     runtime
+    autoscaling
     reading_it
   end
 
@@ -151,6 +152,56 @@ class Views::Docs::Pages::WorkerProcesses < DocsUI::Page
         instead, at the version it runs, with the new count. `signals: false`
         always re-boots, one host at a time. A re-boot brings back the old and new
         overlap for that host, so the memory preflight runs first.
+      MD
+    end
+  end
+
+  def autoscaling
+    DocsUI::Section("Autoscaling: workers before containers") do
+      md <<~'MD'
+        A role with both `workers:` (signals on) and a `scale/signal` is a
+        worker ladder: `dash autoscale run` adds a worker to every container
+        before it adds a container. A forked worker comes from the master's
+        preloaded, copy-on-write memory in seconds, with no image pull and no
+        old-plus-new overlap, so it is the cheapest capacity a host has.
+
+        - **Scale-out.** Above the band for `up/for`, outside `cooldown/up`,
+          with no `hold_when` guard over its bound, each host below its
+          ceiling steps up by `workers/step` (default 1). The ceiling is
+          `workers/max`, or the overlap-aware fit when lower, so the ladder
+          never records a count a deploy cannot boot next to the old container.
+          Containers (and pool members) are added only once every host is at
+          its ceiling (`workers_at_ceiling`).
+        - **Scale-in, in reverse.** Below the band for `down/for`, outside
+          `cooldown/down`, containers go first, down to the floor; then each
+          host above its base (the count a deploy computes there) steps down by
+          `workers/step`. A host back at its base forgets its record, so deploys
+          size it afresh.
+        - **Memory.** Before a step, the workers it adds must fit what the host
+          has free now, as `dash scale workers` checks. A host that lacks it
+          stays at its count while the others step; when every host below its
+          ceiling lacks it, the role holds (`workers_below_ceiling`, naming the
+          hosts) rather than add containers.
+        - **No re-boot.** The controller signals only. A host that does not
+          reach the count within 30 seconds fails the step (`action_failed`,
+          naming the host): a re-boot would bring back the overlap the ladder
+          avoids.
+
+        Both rungs share the band, the guards, the cooldowns, the warmup and the
+        decision log. Workers that cannot be counted hold the role
+        (`missing_data`). The controller owns the count: a manual
+        `dash scale workers` lasts until its next tick, unless the role is
+        paused. A ladder role must set `workers/max`, and must not set the
+        `workers/env` variable in `env`.
+
+        The decisions are `scale_out_workers` and `scale_in_workers`, counted in
+        workers per container with each host's target in
+        `inputs.workers_targets`. `dash autoscale explain` prints each host's
+        live workers, base, ceiling and room; the metrics endpoint serves
+        `dash_autoscale_workers{role,host}`; `dash autoscale simulate` replays
+        the rung from the worker counts a `--record` file holds. A recording
+        without them replays as if every host ran its base with no room above
+        it: containers only.
       MD
     end
   end

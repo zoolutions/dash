@@ -28,6 +28,8 @@ class AutoscaleMetricsTest < ActiveSupport::TestCase
       # TYPE dash_autoscale_signal gauge
       # HELP dash_autoscale_guard The last sample of each of a scaled role's guards, by its index in hold_when.
       # TYPE dash_autoscale_guard gauge
+      # HELP dash_autoscale_workers Workers per container of a worker ladder on each host, the most of its containers, as the last tick read them.
+      # TYPE dash_autoscale_workers gauge
       # HELP dash_autoscale_last_tick_timestamp_seconds When the last tick finished, in Unix seconds.
       # TYPE dash_autoscale_last_tick_timestamp_seconds gauge
       dash_autoscale_last_tick_timestamp_seconds #{(NOW + 10).to_i}

@@ -1,0 +1,46 @@
+service: app
+image: dhh/app
+servers:
+  web:
+    hosts:
+      - "1.1.1.1"
+    replicas:
+      min: 1
+      max: 2
+    workers:
+      per_cpu: 0.5
+      memory: 500M
+      base_memory: 500M
+      max: 6
+    scale:
+      min: 1
+      max: 3
+      step: 2
+      cooldown:
+        up: 60
+        down: 600
+      signal:
+        source: proxy
+      up:
+        above: 50
+        for: 30s
+      down:
+        below: 25
+        for: 10m
+proxy:
+  host: app.example.com
+autoscale:
+  provider:
+    upcloud:
+      username:
+        - UPCLOUD_USERNAME
+      password:
+        - UPCLOUD_PASSWORD
+  interval: 10
+  lock_wait_timeout: 30
+registry:
+  username: user
+  password: pw
+builder:
+  arch: amd64
+readiness_delay: 0

@@ -57,7 +57,49 @@ class AutoscaleObservationTest < DiagnosticsTestCase
     assert_equal [], observation.members
   end
 
+  test "a worker ladder keeps each host's live workers per container, its base, its ceiling and the workers its free memory holds" do
+    configure :deploy_with_scale_workers
+    Dash::Autoscale::Pool.any_instance.stubs(:members_for).returns([ Dash::Autoscale::Member.new(id: "m1", host: "10.0.0.22", role: "web", state: "started") ])
+    stub_capture "1.1.1.1", "{{.Names}}\\t{{.Status}}", "app-web-123\tUp\napp-web.2-123\tUp\n"
+    stub_capture "10.0.0.22", "{{.Names}}\\t{{.Status}}", ""
+    stub_snapshot "1.1.1.1", { "app-web-123" => 2, "app-web.2-123" => 2 }, total_gib: 16, available_gib: 4
+    stub_snapshot "10.0.0.22", {}, total_gib: 16, available_gib: 4
+
+    observation = Dash::Autoscale::Observation.take(DASH.config.role(:web))
+
+    # 4 CPUs × 0.5 is a base of 2; 2 containers of 500M + n × 500M, twice over, in 85% of 16G
+    # fit 5; 4G free less 15% of 16G holds 3 more.
+    assert_equal({ "1.1.1.1" => { live: [ 2, 2 ], base: 2, ceiling: 5, room: 3 } }, observation.workers)
+  end
+
+  test "a container whose workers could not be counted rides along as nil, for the policy to hold on" do
+    configure :deploy_with_scale_workers
+    Dash::Autoscale::Pool.any_instance.stubs(:members_for).returns([])
+    stub_capture "1.1.1.1", "{{.Names}}\\t{{.Status}}", "app-web-123\tUp\n"
+    stub_capture "1.1.1.1", "docker top", "garbled"
+
+    assert_equal [ nil ], Dash::Autoscale::Observation.take(DASH.config.role(:web)).workers.dig("1.1.1.1", :live)
+  end
+
+  test "a role that is no worker ladder carries no workers" do
+    stub_capture "1.1.1.2", "{{.Names}}\\t{{.Status}}", "app-payments-123\tUp\n"
+    stub_capture "10.0.0.22", "{{.Names}}\\t{{.Status}}", ""
+
+    assert_nil Dash::Autoscale::Observation.take(payments).workers
+  end
+
   private
+    GIB_KB = 1024 * 1024
+
+    # A #worker_snapshot capture: no recorded count, each container's processes, the host's stats (4 CPUs).
+    def stub_snapshot(host, counts, total_gib:, available_gib:)
+      marker = Dash::Commands::App::WORKER_CONTAINER_MARKER
+      output = counts.map { |name, count| "#{marker} #{name}\nPID COMMAND\n1 master\n#{(1..count).map { |n| "#{n + 1} cluster worker #{n}" }.join("\n")}" }.join("\n")
+      meminfo = "MemTotal: #{total_gib * GIB_KB} kB\nMemAvailable: #{available_gib * GIB_KB} kB"
+
+      stub_capture host, "docker top", [ "", output, "0.1 0.1 0.1 1/1 1", "4", meminfo, "", "", "1.0 1.0" ].join("\n#{Dash::Commands::App::BOOT_STATE_SEPARATOR}\n")
+    end
+
     def payments
       DASH.config.role(:payments)
     end

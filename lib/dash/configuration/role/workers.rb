@@ -30,7 +30,7 @@ class Dash::Configuration::Role::Workers
     "IO" => 29, "POLL" => 29, "PWR" => 30, "SYS" => 31
   }
 
-  attr_reader :env, :per_cpu, :memory, :base_memory, :headroom, :min, :max, :process_pattern, :master, :context
+  attr_reader :env, :per_cpu, :memory, :base_memory, :headroom, :min, :max, :step, :process_pattern, :master, :context
 
   def initialize(workers_config:, context:)
     @config = workers_config
@@ -44,6 +44,7 @@ class Dash::Configuration::Role::Workers
     @overlap = boolean("overlap", true)
     @min = integer("min", 1)
     @max = @config.key?("max") ? integer("max", nil) : nil
+    @step = step_value
     @signals = signals_value
     @process_pattern = string("process_pattern", "cluster worker")
     @master = master_value
@@ -125,6 +126,12 @@ class Dash::Configuration::Role::Workers
     def integer(key, default)
       value = @config.fetch(key, default)
       value.is_a?(Integer) ? value : error(key, "should be an integer")
+    end
+
+    # Workers added or removed per container on one step of the autoscaler's worker ladder.
+    def step_value
+      value = @config.fetch("step", 1)
+      value.is_a?(Integer) && value >= 1 ? value : error("step", "must be a whole number of at least 1")
     end
 
     def boolean(key, default)

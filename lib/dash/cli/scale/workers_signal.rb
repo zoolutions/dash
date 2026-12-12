@@ -7,15 +7,19 @@
 # at once while the worker takes its time to exit, so a resend would overshoot. A container
 # whose workers cannot be counted (none match `process_pattern`) or that does not reach the
 # count in time leaves its host to Dash::Cli::Scale::WorkersReboot. A host that reaches it
-# records the count, so the next deploy boots with it.
+# records the count, so the next deploy boots with it - or, among `forget` (the autoscaler
+# back at the count a deploy computes), removes the record, so the next deploy sizes it afresh.
 class Dash::Cli::Scale::WorkersSignal
-  attr_reader :role, :count, :timeout, :cli
+  DEFAULT_TIMEOUT = 30
 
-  def initialize(cli, role, count:, timeout:)
+  attr_reader :role, :count, :timeout, :cli, :forget
+
+  def initialize(cli, role, count:, timeout:, forget: [])
     @cli = cli
     @role = role
     @count = count
     @timeout = timeout
+    @forget = forget
   end
 
   # The hosts that did not reach the count, out of { host => { container => version } }.
@@ -41,7 +45,11 @@ class Dash::Cli::Scale::WorkersSignal
     raise Dash::Cli::BootError, "Could not list the containers of #{role} on #{host}, so their workers cannot be counted" if live.nil?
 
     containers.all? { |container| change(sshkit, app, host, container, live[container].to_i) }.tap do |reached|
-      Dash::Cli::App::WorkersRecord.write(sshkit, app, role: role, host: host, count: count) if reached
+      if reached && forget.include?(host)
+        Dash::Cli::App::WorkersRecord.remove(sshkit, app, role: role, host: host)
+      elsif reached
+        Dash::Cli::App::WorkersRecord.write(sshkit, app, role: role, host: host, count: count)
+      end
     end
   end
 

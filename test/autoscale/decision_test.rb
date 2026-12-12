@@ -41,10 +41,11 @@ class AutoscaleDecisionTest < ActiveSupport::TestCase
   end
 
   test "the codes" do
-    assert_equal %w[ scale_out scale_in replace_member hold ], Dash::Autoscale::Decision::ACTIONS
+    assert_equal %w[ scale_out scale_in scale_out_workers scale_in_workers replace_member hold ], Dash::Autoscale::Decision::ACTIONS
     assert_includes Dash::Autoscale::Decision::REASONS, "lock_busy"
     assert_includes Dash::Autoscale::Decision::REASONS, "held_by_guard"
-    assert_equal 16, Dash::Autoscale::Decision::REASONS.size
+    assert_equal %w[ workers_below_ceiling workers_at_ceiling workers_above_base ], Dash::Autoscale::Decision::REASONS.last(3)
+    assert_equal 19, Dash::Autoscale::Decision::REASONS.size
   end
 
   private

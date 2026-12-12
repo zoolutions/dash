@@ -88,6 +88,12 @@ class Dash::Configuration::Role
     scaled? && scale.controlled?
   end
 
+  # Whether the autoscaler raises the workers of each container before it adds containers:
+  # a role with `workers:` it can signal and a `scale/signal` to follow.
+  def workers_ladder?
+    !!(workers&.signals? && scale&.signal?)
+  end
+
   # Every pool member of the role, whatever its state.
   def members
     scaled? ? config.pool.members_for(self) : []

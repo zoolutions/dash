@@ -153,6 +153,16 @@ class Dash::Cli::App::WorkerPlan
       "(#{added} × #{human(workers.memory)}), but #{free}"
   end
 
+  # How many more workers the running containers can take in what the host has free now,
+  # the way #growth_shortfall reckons it: the autoscaler's worker ladder steps no host past
+  # it. Nil where #check_growth! would not refuse: no memory budget, the memory unread, or
+  # `boot/memory_check: warn`.
+  def growth_room
+    return unless workers.memory? && mem_total && mem_available && memory_check != "warn"
+
+    [ (room / workers.memory).floor, 0 ].max
+  end
+
   # The memory preflight before a `docker run`: raises Dash::Cli::BootError on a shortfall,
   # unless `boot/memory_check: warn` (the role's, else the top-level one), and returns the
   # warnings to print.

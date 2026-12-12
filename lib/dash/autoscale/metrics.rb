@@ -1,6 +1,7 @@
 # What `dash autoscale run --metrics-port` serves, in the Prometheus text format: per role
 # its running and target containers, its members per provider state, and its signal's and
-# guards' last samples as of the last tick, decision counts since the controller started,
+# guards' last samples as of the last tick, a worker ladder's workers per container on each
+# host as the tick read them, decision counts since the controller started,
 # and when the last tick ran and how long it took. Ticks write, the metrics server thread reads, so both go through the lock.
 class Dash::Autoscale::Metrics
   CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8"
@@ -12,6 +13,7 @@ class Dash::Autoscale::Metrics
     @members = {}
     @signals = {}
     @guards = {}
+    @workers = {}
     @last_tick_at = @tick_duration = nil
   end
 
@@ -19,10 +21,11 @@ class Dash::Autoscale::Metrics
   def record_tick(decisions:, members:, at:, duration:)
     @mutex.synchronize do
       decisions.each do |decision|
-        @containers[decision.role] = { "running" => decision.from, "target" => decision.inputs[:floor] }.compact
+        @containers[decision.role] = { "running" => decision.inputs.fetch(:current, decision.from), "target" => decision.inputs[:floor] }.compact
         decision.reasons.each { |reason| @decisions[[ decision.role, decision.action, reason ]] += 1 }
         @signals[decision.role] = decision.inputs[:signal]
         @guards[decision.role] = decision.inputs[:guards].to_a
+        @workers[decision.role] = decision.inputs[:workers].to_h.filter_map { |host, read| [ host, read[:live].max ] if read[:live].to_a.all?(Integer) && read[:live].any? }
       end
 
       members.each { |role, states| @members[role] = states.tally }
@@ -43,6 +46,8 @@ class Dash::Autoscale::Metrics
           @signals.sort.filter_map { |role, signal| [ { role: role, source: signal[:source] }, signal[:value] ] if signal&.dig(:value) }),
         family("dash_autoscale_guard", "gauge", "The last sample of each of a scaled role's guards, by its index in hold_when.",
           @guards.sort.flat_map { |role, guards| guards.filter_map { |guard| [ { role: role, guard: guard[:index], source: guard[:source] }, guard[:value] ] unless guard[:value].nil? } }),
+        family("dash_autoscale_workers", "gauge", "Workers per container of a worker ladder on each host, the most of its containers, as the last tick read them.",
+          @workers.sort.flat_map { |role, hosts| hosts.sort.map { |host, count| [ { role: role, host: host }, count ] } }),
         family("dash_autoscale_last_tick_timestamp_seconds", "gauge", "When the last tick finished, in Unix seconds.",
           @last_tick_at ? [ [ {}, @last_tick_at.to_i ] ] : []),
         family("dash_autoscale_tick_duration_seconds", "gauge", "How long the last tick took.",

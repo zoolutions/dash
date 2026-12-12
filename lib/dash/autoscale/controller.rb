@@ -3,8 +3,8 @@ require "socket"
 
 # `dash autoscale run`: every `autoscale.interval` seconds, for each scaled role with a
 # `scale.schedule` or `scale.signal`, observe it, ask Dash::Autoscale::Policy, and carry the decision out
-# through `dash scale set` (or replace an unreachable member) under the deploy lock -
-# never by building a join itself.
+# through `dash scale set` (or replace an unreachable member, or signal a worker ladder's
+# workers per host) under the deploy lock - never by building a join itself.
 #
 # Its state lives on the state host (Dash::Autoscale::StateStore) and is read at the
 # start of every tick, so a restart or a `--once` run from cron behaves like the long-lived
@@ -213,6 +213,10 @@ class Dash::Autoscale::Controller
         cli.invoke_scale_set(role, decision.to)
         entry.state.scaled(decision.action, now: @clock.call)
         record_joins(entry, observation.member_hosts) if decision.action == "scale_out"
+      when *Dash::Autoscale::Decision::WORKER_ACTIONS
+        targets = decision.inputs[:workers_targets]
+        cli.invoke_scale_workers(role, targets, forget: targets.select { |host, count| count == decision.inputs.dig(:workers, host, :base) }.keys)
+        entry.state.scaled(decision.action, now: @clock.call)
       when "replace_member"
         member = observation.members.find { |candidate| candidate.host == decision.member_host }
         cli.replace_member(role, member, count: decision.from)
@@ -238,9 +242,13 @@ class Dash::Autoscale::Controller
       cli.report "#{entry.role}: scaled out, but the members it joined could not be read for their warmup (#{e.class}: #{e.message})", :yellow
     end
 
+    # The hold counts containers, whatever the failed action counted.
     def failed(decision, reason, message)
-      Dash::Autoscale::Decision.new(role: decision.role, action: "hold", from: decision.from, to: decision.from, reasons: [ reason ],
-        inputs: decision.inputs.merge(attempted: { action: decision.action, to: decision.to, replace: decision.member_host }.compact),
+      count = decision.inputs.fetch(:current, decision.from)
+
+      Dash::Autoscale::Decision.new(role: decision.role, action: "hold", from: count, to: count, reasons: [ reason ],
+        inputs: decision.inputs.merge(attempted: { action: decision.action, to: decision.to, replace: decision.member_host,
+          workers: decision.inputs[:workers_targets] }.compact),
         eligible_at: decision.eligible_at, at: decision.at, error: message)
     end
 

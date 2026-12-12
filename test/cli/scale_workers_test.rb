@@ -410,6 +410,52 @@ class CliScaleWorkersTest < CliTestCase
     end
   end
 
+  test "the autoscaler's worker step signals each host to its own count and records it" do
+    stub_running "1.1.1.1" => [ "app-web-123" ]
+    stub_processes "1.1.1.1", { "app-web-123" => 2 }
+    stub_wait "app-web-123", reached: 3
+
+    autoscale_workers("web", { "1.1.1.1" => 3 }).tap do |output|
+      assert_equal 1, signals_sent(output, "TTIN", "app-web-123"), output
+      assert_match %r{echo 3 > .*/workers/web}, output
+      assert_match "web now runs 3 workers per container on 1.1.1.1", output
+    end
+  end
+
+  test "the autoscaler's worker step back at base removes the record instead" do
+    stub_running "1.1.1.1" => [ "app-web-123" ]
+    stub_processes "1.1.1.1", { "app-web-123" => 3 }
+    stub_wait "app-web-123", reached: 2
+
+    autoscale_workers("web", { "1.1.1.1" => 2 }, forget: [ "1.1.1.1" ]).tap do |output|
+      assert_equal 1, signals_sent(output, "TTOU", "app-web-123"), output
+      assert_match %r{rm -f .*/workers/web}, output
+      assert_no_match %r{echo 2 > .*/workers/web}, output
+    end
+  end
+
+  test "the autoscaler's worker step never re-boots: a host that does not reach the count fails it, by name" do
+    stub_running "1.1.1.1" => [ "app-web-123" ]
+    stub_processes "1.1.1.1", { "app-web-123" => 2 }
+    stub_wait "app-web-123", reached: 2
+    Dash::Cli::Scale::WorkersReboot.any_instance.expects(:run).never
+
+    error = assert_raises(Dash::Cli::BootError) { autoscale_workers("web", { "1.1.1.1" => 3 }) }
+    assert_equal "web did not reach 3 workers per container on 1.1.1.1 by signal within 30s, and the autoscaler never re-boots for workers", error.message
+  end
+
+  test "the autoscaler's worker step fails on a host that runs nothing of the role any more" do
+    stub_running "1.1.1.1" => []
+
+    error = assert_raises(Dash::Cli::BootError) { autoscale_workers("web", { "1.1.1.1" => 3 }) }
+    assert_equal "Nothing of web runs on 1.1.1.1 any more, so its workers cannot change", error.message
+  end
+
+  test "the autoscaler's worker step refuses a role whose workers take no signals" do
+    error = assert_raises(ArgumentError) { autoscale_workers("jobs", { "1.1.1.2" => 3 }) }
+    assert_match "signals: false", error.message
+  end
+
   test "status shows each replica's live workers and what a deploy would boot per host" do
     SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
       .with { |*args| args.join(" ").include?("{{.Names}}\\t{{.Status}}") }
@@ -423,7 +469,7 @@ class CliScaleWorkersTest < CliTestCase
 
     json = JSON.parse(run_command("status", "web", "--json"))["roles"].first
     assert_equal 3, json["hosts"]["1.1.1.1"].first["workers"]
-    assert_equal({ "target" => 3, "source" => "recorded", "recorded" => 3, "computed" => 4, "fit" => nil, "cpus" => 4, "memory_bytes" => nil }, json["workers"]["hosts"]["1.1.1.1"])
+    assert_equal({ "target" => 3, "source" => "recorded", "recorded" => 3, "computed" => 4, "fit" => nil, "cpus" => 4, "memory_bytes" => nil, "growth_room" => nil }, json["workers"]["hosts"]["1.1.1.1"])
     assert_equal [ "WEB_CONCURRENCY", 1, 8 ], json["workers"].values_at("env", "min", "max")
   end
 
@@ -463,6 +509,11 @@ class CliScaleWorkersTest < CliTestCase
     # The worker signals the output shows going to `container` with `master: auto`, the default.
     def signals_sent(output, signal, container = '\\S+')
       output.scan(/docker exec #{container} sh -c '[^\n]*kill -s #{signal} \$t'/).size
+    end
+
+    def autoscale_workers(role_name, targets, forget: [])
+      cli = Dash::Cli::Scale.new([], { "config_file" => "test/fixtures/deploy_with_workers.yml" }, invocations: { Dash::Cli::Scale => [ "workers" ] })
+      stdouted { cli.autoscale_workers(DASH.config.role(role_name), targets, forget: forget) }
     end
 
     def run_command(*command, config: :with_workers)

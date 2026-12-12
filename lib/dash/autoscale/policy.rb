@@ -1,3 +1,5 @@
+require "active_support/core_ext/time"
+
 # What the controller should do with one scaled role, now. Pure: every input is handed in -
 # the clock, the running count, the history of past actions, pauses, which members are
 # warming up or unreachable - and `decide` returns one Dash::Autoscale::Decision. No SSH, no
@@ -13,6 +15,13 @@
 # `down.below` scales in by a step, by the same rules as a return to the floor; inside the
 # band, or without a sample, it holds. Counts are containers; Dash::Cli::Scale::HostPlan
 # turns them into hosts.
+#
+# A worker ladder (Dash::Configuration::Role#workers_ladder?) climbs a cheaper rung first:
+# above the band it raises the workers of each container on the hosts below their ceiling
+# (`scale_out_workers`, Dash::Autoscale::WorkerLadder), and adds containers only once every
+# host is at it. Below the band it takes containers away down to the floor first, then
+# workers down to each host's base (`scale_in_workers`). Both rungs share the band, the
+# guards, the cooldowns and the warmup. Workers that cannot be counted hold the role.
 class Dash::Autoscale::Policy
   attr_reader :role, :now, :current
 
@@ -25,13 +34,15 @@ class Dash::Autoscale::Policy
   # signal:              this tick's Dash::Autoscale::Sample of the role's signal (a role with one)
   # guards:              this tick's Dash::Autoscale::Guard::Readings
   # breach:              { above_since:, below_since: } from Dash::Autoscale::RoleState#breach
+  # workers:             a worker ladder's { host => { live:, base:, ceiling:, room: } } (Dash::Autoscale::Observation#workers), nil when unread
   def initialize(role:, now:, time_zone:, current:, history: {}, paused_until: nil, warming: {}, unreachable: {}, unreadable_baseline: {}, pool_error: nil,
-    signal: nil, guards: [], breach: {})
+    signal: nil, guards: [], breach: {}, workers: nil)
     @role, @scale = role, role.scale
     @now, @time_zone, @current = now, time_zone, current
     @history, @paused_until, @warming, @unreachable = history, paused_until, warming, unreachable
     @unreadable_baseline, @pool_error = unreadable_baseline, pool_error
     @signal, @guards, @breach = signal, guards, breach
+    @workers = workers
   end
 
   def decide
@@ -74,12 +85,16 @@ class Dash::Autoscale::Policy
     end
 
     def scale_in(reasons = floor_reasons, bottom: floor)
+      scaling_in { decision("scale_in", to: step_target(bottom), reasons: reasons) }
+    end
+
+    def scaling_in
       if warming_hosts.any?
         hold("warming_up", eligible_at: warming_hosts.map { |host| warmup_ends_at(host) }.max)
       elsif last_action_at && now < last_action_at + @scale.cooldown_down
         hold("cooldown", eligible_at: last_action_at + @scale.cooldown_down)
       else
-        decision("scale_in", to: step_target(bottom), reasons: reasons)
+        yield
       end
     end
 
@@ -88,13 +103,14 @@ class Dash::Autoscale::Policy
     def reactive
       return scale_in([ "at_max" ], bottom: @scale.max_count) if current > @scale.max_count
       return hold("missing_data", error: "signal #{@scale.signal.source}: #{@signal&.error || "no value"}") if @signal.nil? || @signal.missing?
+      return hold("missing_data", error: unread_workers) if unread_workers
 
       if (since = @breach[:above_since])
         eligible_at = since + @scale.up_for
         now >= eligible_at ? step_out : hold("above_threshold", eligible_at: eligible_at)
-      elsif (since = @breach[:below_since]) && current > floor
+      elsif (since = @breach[:below_since]) && (current > floor || workers_in.any?)
         eligible_at = since + @scale.down_for
-        now >= eligible_at ? scale_in([ "below_threshold" ]) : hold("below_threshold", eligible_at: eligible_at)
+        now >= eligible_at ? step_in : hold("below_threshold", eligible_at: eligible_at)
       else
         hold("at_target")
       end
@@ -102,16 +118,57 @@ class Dash::Autoscale::Policy
 
     def step_out
       last_out = @history[:last_scale_out_at]
+      workers_out = ladder&.out_targets.to_h
 
-      if (target = step_out_target).nil?
+      if workers_out.empty? && ladder&.refused.present?
+        hold("workers_below_ceiling", workers_refused: ladder.refused)
+      elsif workers_out.empty? && (target = step_out_target).nil?
         hold("at_max")
       elsif (guard = @guards.find(&:holding?))
         hold("held_by_guard", error: (guard.describe if guard.sample.missing?), held_by: guard.describe)
       elsif last_out && now < last_out + @scale.cooldown_up
         hold("cooldown", eligible_at: last_out + @scale.cooldown_up)
+      elsif workers_out.any?
+        workers_decision("scale_out_workers", workers_out, reasons: [ "above_threshold", "workers_below_ceiling" ], workers_refused: ladder.refused.presence)
       else
-        decision("scale_out", to: target, reasons: [ "above_threshold" ])
+        decision("scale_out", to: target, reasons: [ "above_threshold", *("workers_at_ceiling" if ladder) ])
       end
+    end
+
+    # Containers above the floor go first; then the workers above each host's base.
+    def step_in
+      if current > floor
+        scale_in([ "below_threshold" ])
+      else
+        scaling_in { workers_decision("scale_in_workers", workers_in, reasons: [ "below_threshold", "workers_above_base" ]) }
+      end
+    end
+
+    # A worker action: `from` and `to` count workers per container, the lowest the moving
+    # hosts run and the highest they go to; each host's own target is in `workers_targets`.
+    def workers_decision(action, targets, reasons:, **extra)
+      live = targets.keys.map { |host| action == "scale_out_workers" ? @workers[host][:live].max : @workers[host][:live].min }
+
+      Dash::Autoscale::Decision.new(role: role.name.to_s, action: action, from: live.min, to: targets.values.max, reasons: reasons,
+        inputs: inputs.merge(workers_targets: targets, **extra.compact), at: now)
+    end
+
+    def ladder
+      return unless role.workers_ladder?
+
+      @ladder ||= Dash::Autoscale::WorkerLadder.new(@workers.to_h, step: role.workers.step)
+    end
+
+    def workers_in
+      ladder&.in_targets.to_h
+    end
+
+    # Why a worker ladder's counts cannot be used this tick, or nil.
+    def unread_workers
+      return unless role.workers_ladder?
+      return "the workers of #{role} could not be counted" if @workers.nil?
+
+      "the workers of #{role} on #{ladder.unread.join(", ")} could not be counted" if ladder.unread.any?
     end
 
     # A step up, never above max, landing on a count the hosts can split: the nearest one
@@ -184,7 +241,11 @@ class Dash::Autoscale::Policy
         cooldown_up: @scale.cooldown_up, cooldown_down: @scale.cooldown_down, warmup: @scale.warmup, boot_timeout: @scale.boot_timeout,
         windows: active_windows, last_scale_out_at: @history[:last_scale_out_at], last_scale_in_at: @history[:last_scale_in_at],
         warming: warming_hosts, unreachable: @unreachable, unreadable_baseline: @unreadable_baseline, paused_until: @paused_until
-      }.merge(signal_inputs)
+      }.merge(signal_inputs).merge(workers_inputs)
+    end
+
+    def workers_inputs
+      role.workers_ladder? ? { workers: @workers, workers_step: role.workers.step } : {}
     end
 
     # Everything Dash::Autoscale::Simulation needs to replay the tick, for a role with a signal.

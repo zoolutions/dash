@@ -137,6 +137,7 @@ autoscale:
 # `--once` runs a single tick and exits, for cron; the state on the controller host carries
 # cooldowns and warmups from one run to the next. `--dry-run` decides and prints without
 # acting or writing the controller's state (only the `--record` file, when given). `--metrics-port` serves Prometheus metrics at `/metrics`
-# (on 127.0.0.1 unless `--metrics-bind` says otherwise). `dash autoscale explain ROLE`
+# (on 127.0.0.1 unless `--metrics-bind` says otherwise), a worker ladder's workers per container per host
+# (`dash_autoscale_workers`) among them. `dash autoscale explain ROLE`
 # shows what the next tick would decide and why; `dash autoscale pause ROLE --for 2h`
 # keeps the controller's hands off a role, `resume ROLE` gives it back.

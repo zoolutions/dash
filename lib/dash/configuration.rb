@@ -113,6 +113,7 @@ class Dash::Configuration
     ensure_scaled_proxied_roles_have_a_loadbalancer
     ensure_signal_sources_are_configured
     ensure_pgbus_signals_have_no_drain_signal
+    ensure_worker_ladders_are_bounded
   end
 
   # Resolves every secret the deploy will need so a missing secret fails fast,
@@ -605,6 +606,20 @@ class Dash::Configuration
 
       true
     end
+    # The autoscaler owns a worker ladder's count: it needs a ceiling to climb to, and a
+    # count set by hand in env would win over every count it sets at the next deploy.
+    def ensure_worker_ladders_are_bounded
+      roles.select(&:workers_ladder?).each do |role|
+        raise Dash::ConfigurationError, "servers/#{role.name}/workers/max: is required when scale/signal drives workers" if role.workers.max.nil?
+
+        if role.baseline_hosts.any? { |host| role.hand_set_workers(host) }
+          raise Dash::ConfigurationError, "servers/#{role.name}/env: remove #{role.workers.env} from env; workers: sizes it"
+        end
+      end
+
+      true
+    end
+
     # pgbus has no quiet mode: a drain signal changes nothing, and the drain wait only delays
     # the stop that drains it. Legal, so warn.
     def ensure_pgbus_signals_have_no_drain_signal
