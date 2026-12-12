@@ -106,6 +106,7 @@ class Dash::Configuration
     ensure_intercepted_errors_have_pages
     ensure_sleep_has_a_docker_socket
     ensure_proxy_protocol_names_its_peers
+    ensure_http3_port_is_advertised
     ensure_max_idle_conns_meaningful
     ensure_replicas_fit_their_roles
     ensure_scaled_roles_have_a_provider
@@ -511,6 +512,23 @@ class Dash::Configuration
       warn "Host(s) #{offenders.sort.join(", ")}: proxy_protocol is enabled without proxy_protocol_allow_ips, " \
         "so dash-proxy honours a PROXY header from any peer that can reach the port. That header sets the client " \
         "address `allow_ips`, `rate_limit` and the access log all use. Name the load balancers you actually run."
+
+      true
+    end
+
+    # dash-proxy advertises HTTP/3 as `Alt-Svc: h3=":443"`, the HTTPS port inside
+    # its container, whatever https_port the host publishes it on. That is right
+    # when clients reach the host on 443 - directly, or through a load balancer
+    # that forwards UDP 443 to https_port - and wrong when they connect to
+    # https_port itself. dash cannot tell the two apart, so it warns.
+    def ensure_http3_port_is_advertised
+      offenders = baseline_hosts.select { |host| proxy_runs(host, baseline: true).first&.http3_advertises_unpublished_port? }
+      return true if offenders.empty?
+
+      warn "Host(s) #{offenders.sort.join(", ")}: http3 is on with an https_port other than 443, but dash-proxy " \
+        "advertises HTTP/3 as `Alt-Svc: h3=\":443\"` - the port inside its container. Clients must reach UDP 443 " \
+        "on these hosts, for example through a load balancer that forwards it to https_port; clients that connect " \
+        "to https_port directly never use HTTP/3."
 
       true
     end
