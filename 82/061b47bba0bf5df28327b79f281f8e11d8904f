@@ -1,0 +1,24 @@
+lib/dash/configuration/docs/proxy.yml
+  s_8776d71e71c279::t_8688e0ec8e063c 974-991
+test/configuration/proxy/run_test.rb
+  s_8776d71e71c279::t_33b26df61347a3 114-142,146,149,151-171,173-177
+  s_8776d71e71c279::t_0221f9fe4bb654 187-190
+test/configuration/proxy/run_flags_test.rb
+  s_8776d71e71c279::t_603e55a164f9c3 200-217,220-221
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "82061b47bba0bf5df28327b79f281f8e11d8904f",
+  "prompts": {},
+  "sessions": {
+    "s_8776d71e71c279": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6d142ea4-1c94-4ad7-8fbc-d73423bfff1d",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "mhenrixon <mikael@mhenrixon.com>"
+    }
+  }
+}
