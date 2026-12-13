@@ -78,6 +78,13 @@ class PumaStatsTest < ActiveSupport::TestCase
     assert_equal "fresh", Dash::PumaStats.capture("#{WRITTEN_AT}\napp-web-999\t#{compact(:cluster)}\n")["app-web-999"].state
   end
 
+  test "a count that is not a whole number, or bytes that are not UTF-8, read as an invalid file" do
+    assert_raises(Dash::PumaStats::Error) { Dash::PumaStats.parse(JSON.generate(fixture(:cluster).merge("workers_target" => "3")), now: WRITTEN_AT) }
+
+    reading = Dash::PumaStats.capture("#{WRITTEN_AT}\napp-web-999\t{\"schema\":1,\"at\":\"\xff\"}\n".dup.force_encoding("UTF-8"))["app-web-999"]
+    assert_equal "invalid", reading.state
+  end
+
   test "capture is nil when the containers could not be listed, and empty when none run" do
     assert_nil Dash::PumaStats.capture("#{WRITTEN_AT}\n--unreadable--\n")
     assert_equal({}, Dash::PumaStats.capture("#{WRITTEN_AT}\n"))

@@ -4,7 +4,7 @@
 #
 # A role with `workers:` adds each replica's live worker count (Puma's booted workers from
 # a fresh dash-puma stats file, else the processes `docker top` counts), what that file says
-# of its threads, backlog and largest worker PSS (null without one) and, per host, the count a
+# of Puma's worker target, threads, backlog and largest worker PSS (null without one) and, per host, the count a
 # deploy would boot there with the CPUs, memory and fit it was worked out from, and how many
 # more workers its free memory holds now - one more round trip per host, for those roles only.
 #
@@ -61,7 +61,7 @@ class Dash::Diagnostics::Scale < Dash::Diagnostics::Base
 
     # What a fresh dash-puma file adds to a replica, every key null without one.
     def puma_columns(stats)
-      { booted: stats&.booted_workers, busy: stats&.busy_threads, max: stats&.max_threads, backlog: stats&.backlog, pss_max: stats&.max_worker_pss }
+      { booted: stats&.booted_workers, target: stats&.workers_target, busy: stats&.busy_threads, max: stats&.max_threads, backlog: stats&.backlog, pss_max: stats&.max_worker_pss }
     end
 
     def workers_status(role, read)

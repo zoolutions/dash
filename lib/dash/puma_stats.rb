@@ -14,6 +14,7 @@ class Dash::PumaStats
   DEFAULT_PATH = "/tmp/dash-puma/stats.json"
   UNREADABLE = Dash::Commands::App::ACTIVE_CONTAINERS_UNREADABLE
 
+  COUNTS = %w[ workers_target booted_workers phase pid ]
   WORKER_FIELDS = %w[ index pid phase booted shutting_down last_checkin busy_threads max_threads backlog requests_count rss_bytes pss_bytes ]
 
   # A file that is not schema 1 of the stats file.
@@ -55,7 +56,7 @@ class Dash::PumaStats
   # `date +%s`, then `<container>\t<json or nothing>` per running container. Nil when the
   # running containers could not be listed.
   def self.capture(output)
-    clock, *lines = output.to_s.lines.map(&:chomp)
+    clock, *lines = output.to_s.scrub.lines.map(&:chomp)
     return if lines.any? { |line| line.strip == UNREADABLE }
 
     now = Integer(clock.to_s.strip, 10, exception: false)
@@ -78,6 +79,7 @@ class Dash::PumaStats
     raise Error, "the dash-puma stats file is not a JSON object" unless data.is_a?(Hash)
     raise Error, "the dash-puma stats file is schema #{data["schema"].inspect}, this dash reads schema #{SCHEMA}: upgrade dash" unless data["schema"] == SCHEMA
     raise Error, "the dash-puma stats file has no workers list" unless data["workers"].is_a?(Array) && data["workers"].all?(Hash)
+    COUNTS.each { |field| raise Error, "the dash-puma stats file's #{field} is #{data[field].inspect}, not a whole number" unless data[field].nil? || data[field].is_a?(Integer) }
 
     new(data, written_at: Time.iso8601(data["at"].to_s), now: now)
   rescue JSON::ParserError => e

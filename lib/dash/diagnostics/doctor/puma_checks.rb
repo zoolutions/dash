@@ -80,14 +80,21 @@ class Dash::Diagnostics::Doctor::PumaChecks
         "docker stop kills it after #{stop}s (#{source}): set stop_timeout to at least #{need}"
     end
 
-    # The seconds `docker stop` waits for the role's containers, as Role#stop_args passes them.
+    # The seconds `docker stop` waits for the role's containers: the `-t` Role#stop_args
+    # passes, else the container's own `--stop-timeout` (the role's `options`), else docker's
+    # default. A proxied role drains through dash-proxy before a deploy stops it, but
+    # `dash app stop`, a reboot or a host shutdown stop it without that drain.
     def stop_timeout(role)
+      option = Integer(role.docker_option_values("stop-timeout").first.to_s, 10, exception: false)
+
       if role.stop_timeout
         [ role.stop_timeout.to_i, "stop_timeout" ]
-      elsif role.running_proxy?
-        [ DOCKER_STOP_TIMEOUT, "docker's default, no stop_timeout set" ]
-      else
+      elsif !role.running_proxy?
         [ role.config.drain_timeout.to_i, "drain_timeout" ]
+      elsif option
+        [ option, "options/stop-timeout" ]
+      else
+        [ DOCKER_STOP_TIMEOUT, "docker's default, no stop_timeout set" ]
       end
     end
 

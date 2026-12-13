@@ -155,6 +155,13 @@ class CommandsAppWorkersTest < ActiveSupport::TestCase
     assert_equal "1000\n--unreadable--\n", run_with_fake_docker(new_command.puma_stats, containers: nil)
   end
 
+  test "split_puma_stats parts a capture at the marker, and replaces bytes that are not UTF-8" do
+    before, after = Dash::Commands::App.split_puma_stats("a\n#{Dash::Commands::App::PUMA_STATS_MARKER}\n1000\nc\t\xff\n".dup.force_encoding("UTF-8"))
+
+    assert_equal [ "a\n", "1000\nc\t\uFFFD\n" ], [ before, after ]
+    assert_equal [ "no marker", "" ], Dash::Commands::App.split_puma_stats("no marker")
+  end
+
   test "wait_for_workers reads dash-puma's booted file next to DASH_PUMA_STATS, or DASH_PUMA_BOOTED" do
     assert_match "docker exec app-web-123 cat /tmp/dash-puma/booted 2>/dev/null < /dev/null", new_command.wait_for_workers(container: "app-web-123", count: 3, timeout: 30).join(" ")
 

@@ -170,7 +170,7 @@ class Dash::Autoscale::Policy
       return unless role.workers_ladder?
       return "the workers of #{role} could not be read (a worker count, the CPUs or the memory)" if @workers.nil?
 
-      "the workers of #{role} on #{ladder.unread.join(", ")} could not be read (a worker count, the CPUs or the memory)" if ladder.unread.any?
+      "the workers of #{role} on #{ladder.unread.join(", ")} could not be read (a worker count, the CPUs or the memory), or Puma is still booting or stopping one" if ladder.unread.any?
     end
 
     # A step up, never above max, landing on a count the hosts can split: the nearest one

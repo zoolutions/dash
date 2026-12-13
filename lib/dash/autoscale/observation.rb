@@ -8,7 +8,9 @@
 #
 # A worker ladder (Dash::Configuration::Role#workers_ladder?) also keeps, per host that runs
 # a container of it, what Dash::Autoscale::WorkerLadder climbs on - from the same read:
-# - live: each container's workers as `docker top` counts them, nil when it could not;
+# - live: each container's workers (Puma's booted ones from a fresh dash-puma file, else as
+#   `docker top` counts them), nil when it could not, or while Puma's booted workers are not
+#   its target yet;
 # - base: the count a deploy computes there (CPUs × per_cpu, within the fit and the bounds),
 #   nil when its CPUs (or, with a memory budget, its memory) could not be read: a deploy
 #   would fall back to min, which is no base to scale in to;
@@ -38,9 +40,16 @@ class Dash::Autoscale::Observation
       plan = plans.fetch(host)
       sized = plan[:cpus] && (plan[:memory_bytes] || !role.workers.memory?)
       base = plan[:computed] if sized
-      [ host, { live: replicas.map { |replica| replica[:workers] }, base: base,
+      [ host, { live: replicas.map { |replica| settled(replica) }, base: base,
         ceiling: ([ [ role.workers.max, plan[:fit] ].compact.min, base ].max if base), room: plan[:growth_room] } ]
     end.to_h
+  end
+
+  # A container's workers for the ladder to step from, or nil while dash-puma shows Puma
+  # mid-change (a worker booting or exiting, so booted is not its target): a step from the
+  # booted count would be applied to the target, two rungs at once, so the role holds a tick.
+  def self.settled(replica)
+    replica[:workers] unless replica[:target] && replica[:booted] != replica[:target]
   end
 
   # `pool` is every member of the role, whatever its state.

@@ -20,9 +20,10 @@ class Dash::Commands::App < Dash::Commands::Base
   PUMA_STATS_MARKER = "--puma-stats--"
 
   # The capture before PUMA_STATS_MARKER, and the #puma_stats answer after it ("" when the
-  # capture has none, which reads as no container having a file).
+  # capture has none, which reads as no container having a file). Bytes that are not UTF-8
+  # (a foreign file at the stats path) are replaced, so they read as an invalid file.
   def self.split_puma_stats(output)
-    output.to_s.partition(/^#{Regexp.escape(PUMA_STATS_MARKER)}\n?/).values_at(0, 2)
+    output.to_s.scrub.partition(/^#{Regexp.escape(PUMA_STATS_MARKER)}\n?/).values_at(0, 2)
   end
 
   # The two halves of a #boot_state or #stale_state capture, raw. Callers decide what an

@@ -257,12 +257,17 @@ class Views::Docs::Pages::WorkerProcesses < DocsUI::Page
 
         - counts the **booted** workers, so `dash scale status`, its `--json`, the
           MCP `scale_status` tool and the autoscaler's worker ladder see what
-          serves, not what was forked;
+          serves, not what was forked. While Puma is mid-change (booted is not
+          its target), the ladder holds that tick rather than step from either;
         - sends `dash scale workers` signals by Puma's own worker target, so a
           worker still booting or exiting is never signalled twice, and waits until
-          Puma has the count booted;
-        - adds each replica's busy and total threads, backlog and largest worker PSS
-          to `dash scale status`.
+          Puma has the count booted. A worker that boots the app itself (no
+          `preload_app`) can take longer than the 30-second default: give
+          `--timeout` enough to cover a worker's boot, or the host is re-booted
+          instead. The autoscaler always waits 30 seconds, and a step that misses
+          it counts as failed (the workers still arrive);
+        - adds each replica's booted workers, Puma's target, busy and total
+          threads, backlog and largest worker PSS to `dash scale status`.
 
         `dash app workers [ROLE]` (and `--json`, and the MCP `puma_workers` tool)
         shows every container's file: a summary, then each worker's pid, phase,
@@ -275,8 +280,10 @@ class Views::Docs::Pages::WorkerProcesses < DocsUI::Page
 
         - that `stop_timeout` covers Puma's `worker_shutdown_timeout` plus 5
           seconds, since `docker stop` kills a container that has not stopped in
-          time, in-flight requests and all (without `stop_timeout`, a proxied role
-          gets docker's 10 seconds);
+          time, in-flight requests and all. Without `stop_timeout`, a proxied role
+          gets its `options/stop-timeout` or docker's 10 seconds: a deploy drains
+          it through dash-proxy first, but `dash app stop` and a host shutdown do
+          not;
         - with `workers/memory`, that no worker's PSS exceeds it, since the memory
           fit would then over-pack the host;
         - a stale file, or one of a schema this dash does not read.

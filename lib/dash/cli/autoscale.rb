@@ -258,7 +258,7 @@ class Dash::Cli::Autoscale < Dash::Cli::Base
       workers.each do |host, read|
         live = read[:live].to_a
         if live.empty? || !live.all? { |count| count.is_a?(Integer) && count.positive? } || read[:base].nil? || read[:ceiling].nil?
-          say "  workers on #{host}: could not be read (a worker count, the CPUs or the memory), so the role holds", :yellow
+          say "  workers on #{host}: could not be read (a worker count, the CPUs or the memory) or Puma is mid-change, so the role holds", :yellow
         else
           room = ", room for #{read[:room]} more" unless read[:room].nil?
           say "  workers on #{host}: #{live.join(", ")} per container (base #{read[:base]}, ceiling #{read[:ceiling]}#{room})"

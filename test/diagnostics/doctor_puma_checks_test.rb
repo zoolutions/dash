@@ -29,6 +29,13 @@ class DiagnosticsDoctorPumaChecksTest < DiagnosticsTestCase
     assert_match "docker stop kills it after 30s (drain_timeout): set stop_timeout to at least 35", results.first.last
   end
 
+  test "a proxied role without stop_timeout is judged by its options/stop-timeout" do
+    stub_puma({ "app-web-999" => file(shutdown: 30) })
+    DASH.config.role(:web).stubs(:docker_option_values).with("stop-timeout").returns([ 20 ])
+
+    assert_match "docker stop kills it after 20s (options/stop-timeout): set stop_timeout to at least 35", results.first.last
+  end
+
   test "single mode has no worker shutdown budget to check" do
     stub_puma({ "app-web-999" => file(mode: "single", shutdown: 30, pss: nil) })
 

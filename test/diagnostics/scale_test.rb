@@ -65,8 +65,8 @@ class DiagnosticsScaleTest < DiagnosticsTestCase
     jobs = Dash::Diagnostics::Scale.new(roles: [ DASH.config.role(:jobs) ]).to_h[:roles].first
 
     assert_equal [
-      { replica: 1, version: "999", status: "Up 2 hours", workers: 1, booted: 1, busy: 5, max: 5, backlog: 2, pss_max: 410000000 },
-      { replica: 2, version: "999", status: "Up 1 hour", workers: 1, booted: nil, busy: nil, max: nil, backlog: nil, pss_max: nil }
+      { replica: 1, version: "999", status: "Up 2 hours", workers: 1, booted: 1, target: 3, busy: 5, max: 5, backlog: 2, pss_max: 410000000 },
+      { replica: 2, version: "999", status: "Up 1 hour", workers: 1, booted: nil, target: nil, busy: nil, max: nil, backlog: nil, pss_max: nil }
     ], jobs[:hosts]["1.1.1.2"]
   end
 
