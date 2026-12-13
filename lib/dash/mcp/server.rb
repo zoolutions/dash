@@ -20,12 +20,13 @@ module Dash::Mcp::Server
     Dash::Mcp::Tools::ControllerStatusTool,
     Dash::Mcp::Tools::SignalSampleTool,
     Dash::Mcp::Tools::ContainerStatsTool,
-    Dash::Mcp::Tools::HostStatsTool
+    Dash::Mcp::Tools::HostStatsTool,
+    Dash::Mcp::Tools::PumaWorkersTool
   ].freeze
 
   INSTRUCTIONS = <<~TEXT
     Read-only diagnostics for a dash deployment. Start with `drift` to ask whether the proxy pool matches what runs,
-    `doctor` for deploy readiness, `containers`, `proxy_services` and `scale_status` for the raw state, `container_stats` and `host_stats` for resource use, `lock_status` before reading
+    `doctor` for deploy readiness, `containers`, `proxy_services` and `scale_status` for the raw state, `container_stats` and `host_stats` for resource use, `puma_workers` for each container's Puma workers (dash-puma), `lock_status` before reading
     version mismatches as a problem. `controller_status`, `autoscale_explain` and `autoscale_decisions` say what the autoscale controller does and why;
     `signal_sample` reads a role's signal and guards live, as the controller would.
     No tool changes anything; deploy, scale, pause and lock from the dash CLI.

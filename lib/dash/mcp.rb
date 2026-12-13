@@ -26,6 +26,7 @@ module Dash::Mcp
     dash/mcp/tools/signal_sample_tool
     dash/mcp/tools/container_stats_tool
     dash/mcp/tools/host_stats_tool
+    dash/mcp/tools/puma_workers_tool
     dash/mcp/server
     dash/mcp/transport
     dash/mcp/runner

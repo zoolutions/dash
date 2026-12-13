@@ -344,6 +344,14 @@ class CliScaleWorkersTest < CliTestCase
       "2.0 GiB available less 15% headroom (614 MiB of 4.0 GiB). Lower the count, free memory on 1.1.1.1, or set boot/memory_check: warn", error.message
   end
 
+  test "the memory check counts the workers the signals add from Puma's target, as the signals do" do
+    stub_running "1.1.1.1" => [ "app-web-123" ]
+    stub_processes "1.1.1.1", { "app-web-123" => 3 }, total_gib: 4, available_gib: 2, puma: { "app-web-123" => [ 1, 2 ] }
+
+    error = assert_raises(Dash::Cli::BootError) { run_command("workers", "web", "4") }
+    assert_match "needs 1.8 GiB for 2 more workers", error.message
+  end
+
   test "fewer workers need no memory" do
     stub_running "1.1.1.1" => [ "app-web-123" ]
     stub_processes "1.1.1.1", { "app-web-123" => 3 }, total_gib: 4, available_gib: 0
@@ -533,6 +541,22 @@ class CliScaleWorkersTest < CliTestCase
     assert_equal 3, json["hosts"]["1.1.1.1"].first["workers"]
     assert_equal({ "target" => 3, "source" => "recorded", "recorded" => 3, "computed" => 4, "fit" => nil, "cpus" => 4, "memory_bytes" => nil, "growth_room" => nil }, json["workers"]["hosts"]["1.1.1.1"])
     assert_equal [ "WEB_CONCURRENCY", 1, 8 ], json["workers"].values_at("env", "min", "max")
+  end
+
+  test "status shows a replica's booted workers and threads from dash-puma, and nulls without it" do
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
+      .with { |*args| args.join(" ").include?("{{.Names}}\\t{{.Status}}") }
+      .returns("app-web-123\tUp 2 hours\n")
+    stub_processes "1.1.1.1", { "app-web-123" => 3 }, puma: { "app-web-123" => [ 2, 3 ] }
+
+    assert_match "123                  Up 2 hours  2 workers (booted 2, busy 0/0, backlog 0)", run_command("status", "web")
+
+    replica = JSON.parse(run_command("status", "web", "--json"))["roles"].first["hosts"]["1.1.1.1"].first
+    assert_equal [ 2, 2, 0, 0, 0, nil ], replica.values_at("workers", "booted", "busy", "max", "backlog", "pss_max")
+
+    stub_processes "1.1.1.1", { "app-web-123" => 3 }
+    replica = JSON.parse(run_command("status", "web", "--json"))["roles"].first["hosts"]["1.1.1.1"].first
+    assert_equal [ 3, nil, nil, nil, nil, nil ], replica.values_at("workers", "booted", "busy", "max", "backlog", "pss_max")
   end
 
   test "status names a count set by hand in env as such" do

@@ -1258,6 +1258,33 @@ class CliAppTest < CliTestCase
     assert_equal 12.5, JSON.parse(run_command("stats", "--json"))["hosts"].first["containers"].first.dig("stats", "cpu_percent")
   end
 
+  test "workers prints each container's dash-puma summary and a row per worker" do
+    cluster = JSON.generate(JSON.parse(File.read(File.expand_path("../fixtures/puma_stats/cluster.json", __dir__))))
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info).with { |*args| args.join(" ").include?("cat /tmp/dash-puma/stats.json") }
+      .returns("1797069603\napp-web-999\t#{cluster}\napp-web.2-999\t\n")
+
+    run_command("workers", "web").tap do |output|
+      assert_match "web on 1.1.1.1", output
+      assert_match "app-web-999: puma 8.2.0 cluster, phase 0: 3 of 3 workers booted (written 0.8s ago)", output
+      assert_match(/WORKER +PID +PHASE +BOOTED +BUSY\/MAX +BACKLOG +REQUESTS +PSS/, output)
+      assert_match(/^ +0 +12 +0 +yes +2\/3 +0 +1042 +301\.0MB$/, output)
+      assert_match "app-web.2-999: no dash-puma stats file (install dash-puma for worker state and queue time)", output
+    end
+
+    role = JSON.parse(run_command("workers", "web", "--json"))["roles"].first
+    container = role["hosts"].first["containers"].first
+    assert_equal [ "web", "fresh", 3 ], [ role["role"], container["state"], container.dig("stats", "booted_workers") ]
+  end
+
+  test "workers names a stale file and a role it does not know" do
+    cluster = JSON.generate(JSON.parse(File.read(File.expand_path("../fixtures/puma_stats/cluster.json", __dir__))))
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info).with { |*args| args.join(" ").include?("cat /tmp/dash-puma/stats.json") }
+      .returns("1797069702\napp-web-999\t#{cluster}\n")
+
+    assert_match "3 of 3 workers booted (stale: written 99.8s ago)", run_command("workers", "web")
+    assert_raises(ArgumentError) { run_command("workers", "nope") }
+  end
+
   private
     def stub_rollout_target_not_deployed
       SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)

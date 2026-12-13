@@ -1,0 +1,111 @@
+# Per host of every web role (one running the proxy) and every role with `workers:`, what
+# the containers' dash-puma stats files say against the deploy config, one `sh -c` per host:
+#
+# - Puma's shutdown budget (`worker_shutdown_timeout`, cluster mode) against the role's
+#   effective stop timeout: `docker stop` kills a container that has not stopped in time,
+#   in-flight requests and all, so the stop timeout needs the budget plus STOP_MARGIN.
+# - With `workers/memory`, the largest worker PSS seen against that budget: a worker that
+#   costs more than the budget says makes the memory fit over-pack the host.
+# - A web role whose containers have no file gets a hint, never a warning: dash-puma is
+#   optional.
+#
+# A stale file (its reporter stopped) or one of another schema warns. Hosts running nothing
+# of the role say nothing.
+class Dash::Diagnostics::Doctor::PumaChecks
+  include SSHKit::DSL
+
+  STOP_MARGIN = 5
+  DOCKER_STOP_TIMEOUT = 10 # docker stop's own default, when dash passes no -t
+  INSTALL = Dash::Cli::PumaWorkersTable::INSTALL
+
+  def run
+    Dash::Diagnostics::Doctor.scoped_roles.select { |role| role.running_proxy? || role.workers }.flat_map { |role| role_results(role) }
+  end
+
+  private
+    def result(target, status, detail)
+      Dash::Diagnostics::Doctor::Result.new(:puma, target, status, detail)
+    end
+
+    def role_results(role)
+      hosts = DASH.specific_hosts ? role.hosts & DASH.specific_hosts : role.hosts
+      results = {}
+      mutex = Mutex.new
+      checks = self
+
+      on(hosts) do |host|
+        outcome = begin
+          checks.send(:host_results, role, self, host.to_s)
+        rescue StandardError => e
+          [ checks.send(:result, "#{role} #{host}", :warn, "could not read the dash-puma stats (#{e.class}: #{e.message})") ]
+        end
+
+        mutex.synchronize { results[host.to_s] = outcome }
+      end
+
+      hosts.flat_map { |host| results.fetch(host.to_s) { [ result("#{role} #{host}", :warn, "no answer") ] } }
+    end
+
+    def host_results(role, sshkit, host)
+      target = "#{role} #{host}"
+      readings = Dash::PumaStats.capture(sshkit.capture_with_info(*DASH.app(role: role, host: host).puma_stats))
+      return [ result(target, :warn, "could not list the containers of #{role} on #{host}, so their dash-puma stats were not read") ] if readings.nil?
+      return [] if readings.empty?
+
+      fresh = readings.filter_map { |_name, reading| reading.fresh }
+      problems = readings.filter_map { |name, reading| problem(name, reading) }.map { |detail| result(target, :warn, detail) }
+
+      if fresh.empty?
+        problems.presence || (role.running_proxy? ? [ result(target, :ok, "no container runs dash-puma: #{INSTALL}") ] : [])
+      else
+        checks = [ shutdown_warning(role, fresh), memory_warning(role, fresh) ].compact.map { |detail| result(target, :warn, detail) }
+        problems + (checks.presence || [ result(target, :ok, booted(fresh)) ])
+      end
+    end
+
+    def problem(name, reading)
+      case reading.state
+      when "invalid" then "#{name}: #{reading.error}"
+      when "stale" then "#{name}: its dash-puma stats file is #{reading.stats.age ? "#{reading.stats.age.round}s old" : "of unknown age"}, so Puma's reporter is not writing it"
+      end
+    end
+
+    def shutdown_warning(role, stats)
+      budget = stats.filter_map(&:shutdown_budget).max or return
+      stop, source = stop_timeout(role)
+      need = budget + STOP_MARGIN
+      return if stop >= need
+
+      "Puma may need #{need}s to finish in-flight requests (worker_shutdown_timeout #{budget}s + #{STOP_MARGIN}s); " \
+        "docker stop kills it after #{stop}s (#{source}): set stop_timeout to at least #{need}"
+    end
+
+    # The seconds `docker stop` waits for the role's containers, as Role#stop_args passes them.
+    def stop_timeout(role)
+      if role.stop_timeout
+        [ role.stop_timeout.to_i, "stop_timeout" ]
+      elsif role.running_proxy?
+        [ DOCKER_STOP_TIMEOUT, "docker's default, no stop_timeout set" ]
+      else
+        [ role.config.drain_timeout.to_i, "drain_timeout" ]
+      end
+    end
+
+    def memory_warning(role, stats)
+      return unless role.workers&.memory?
+
+      largest = stats.filter_map(&:max_worker_pss).max
+      return unless largest && largest > role.workers.memory
+
+      "workers use up to #{human(largest)} (PSS), workers/memory says #{human(role.workers.memory)}: the memory fit over-packs this host"
+    end
+
+    def booted(stats)
+      "dash-puma reports #{stats.sum { |each| each.booted_workers.to_i }} of #{stats.sum { |each| each.workers_target.to_i }} workers booted " \
+        "in #{stats.size} #{"container".pluralize(stats.size)}"
+    end
+
+    def human(bytes)
+      bytes >= 1024**3 ? format("%.1f GiB", bytes.to_f / 1024**3) : "#{(bytes.to_f / 1024**2).round} MiB"
+    end
+end
