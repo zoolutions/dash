@@ -135,12 +135,23 @@ class Views::Docs::Pages::WorkerProcesses < DocsUI::Page
         Puma, Unicorn and Pitchfork all answer TTIN and TTOU, but a supervisor
         such as Thruster or tini does not pass them on. With `master: auto`, the
         default, dash reads PID 1's name through `/proc` inside the container
-        each time it signals and, while that names a supervisor (`thrust`,
-        `thruster`, `tini`, `dumb-init`, `docker-init`), goes down to its oldest
-        child. A Rails image's `CMD ["./bin/thrust", "./bin/rails", "server"]`,
+        each time it signals. When it is not a supervisor (`thrust`, `thruster`,
+        `tini`, `dumb-init`, `docker-init`), PID 1 gets the signal. When it is,
+        the candidates are the children of every supervisor reached from PID 1
+        through supervisors only: a supervisor child is gone down into, never
+        signalled. A Rails image's `CMD ["./bin/thrust", "./bin/rails", "server"]`,
         `docker run --init`, or both at once, need nothing set. Set
-        `master: child` for a supervisor dash does not know by name (it signals
-        the oldest child of PID 1). `auto` and `child` need `sh` in the image to
+        `master: child` for a supervisor dash does not know by name: its
+        candidates are the children of PID 1.
+        
+        A supervisor at PID 1 also adopts every orphan in the container, so it
+        often has other children: a daemon the boot script left behind, or a
+        child that exited and was never reaped. Both skip a zombie, a process with
+        an empty command line and a process with no handler for the signal. Of the
+        rest, in PID order, the first that is the parent of a `process_pattern`
+        process (the master forks the workers) gets the signal, else the first.
+        When none qualifies, the host's warning names each candidate and why it
+        was skipped. `auto` and `child` need `sh` in the image to
         read the process tree; an image without it sets `master: pid1`, which
         signals PID 1 with `docker kill` and so works only when the app server
         itself is PID 1.

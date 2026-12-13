@@ -136,13 +136,18 @@ servers:
     # 30 seconds, or when Puma runs in single mode, dash counts `docker top`.
     # `process_pattern` is how dash counts live workers in `docker top`, and `master` is the
     # process the signals go to. `auto` (the default) reads PID 1's name inside the
-    # container when it signals and, while that names a supervisor (thrust, thruster, tini,
-    # dumb-init, docker-init), goes down to its oldest child, so a Rails image's
-    # `CMD ["./bin/thrust", ...]` or `docker run --init` needs nothing set. `child` always
-    # signals the oldest child of PID 1 (a supervisor auto does not know by name); `pid1`
-    # signals PID 1 with `docker kill`, for an image without `sh` (which `auto` and `child`
-    # need) whose PID 1 is the app server itself: a wrapper at PID 1 would get the signals.
-    # `auto` and `child` never signal a process that does not catch the signal.
+    # container when it signals. When that is not a supervisor (thrust, thruster, tini,
+    # dumb-init, docker-init), it signals PID 1; when it is, it picks from the children of
+    # every supervisor it reaches from PID 1 through supervisors only (a supervisor child
+    # is gone down into, never signalled), so a Rails image's `CMD ["./bin/thrust", ...]`
+    # or `docker run --init` needs nothing set. `child` picks from the children of PID 1
+    # (a supervisor auto does not know by name). Both skip zombies, processes with an empty
+    # command line and processes with no handler for the signal; of the rest, in PID order,
+    # the first that is the parent of a `process_pattern` process wins, else the first. A
+    # daemon PID 1 adopted, or an exited child it never reaped, is skipped that way. When
+    # none qualifies they refuse, naming each candidate and why. `pid1` signals PID 1 with
+    # `docker kill`, for an image without `sh` (which `auto` and `child` need) whose PID 1
+    # is the app server itself: a wrapper at PID 1 would get the signals.
     #
     # Before booting a host, the deploy reads its `MemAvailable`. When the new containers'
     # need (without the overlap, which `MemAvailable` already holds) does not fit in it less

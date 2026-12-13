@@ -1,0 +1,6 @@
+#!/bin/sh
+# Leaves a sleeper behind, then becomes the stand-in supervisor: the sleeper stays a
+# child of PID 1 with a lower PID than the app server, the way a daemon a boot script
+# started is adopted by a real supervisor. It catches no worker signal.
+sleep 3600 &
+exec /usr/local/bin/thrust

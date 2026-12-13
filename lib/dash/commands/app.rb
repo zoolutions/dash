@@ -1,6 +1,9 @@
 class Dash::Commands::App < Dash::Commands::Base
   include Assets, Containers, ErrorPages, Execution, Images, Logging, Proxy
 
+  # Where the in-container process reads look; tests point it at a fake tree.
+  PROC_ROOT = "/proc"
+
   ACTIVE_DOCKER_STATUSES = [ :running, :restarting ]
 
   # Separates the two answers #boot_state and #stale_state return. A container id is hex
@@ -198,35 +201,21 @@ class Dash::Commands::App < Dash::Commands::Base
   end
 
   # Sends a `workers/signals` signal to the app server's master. `master: pid1` sends it to
-  # PID 1 with `docker kill`; `master: child` to the oldest child of PID 1; `master: auto`
-  # reads PID 1's name and, while it names a supervisor (Thruster, tini, docker-init), goes
-  # down to the oldest child, then signals the process it stopped at. Both walk /proc inside
-  # the container in one `docker exec`, so the image needs sh but no procps, and both refuse
-  # a process that does not catch the signal: a wrapper that is not PID 1 would be stopped
-  # or killed by it.
+  # PID 1 with `docker kill`. `master: child` and `master: auto` pick the master with
+  # #master_selection, inside the container in one `docker exec`, so the image needs sh
+  # but no procps: `child` from the children of PID 1, `auto` from PID 1 itself when it is
+  # not a supervisor (Thruster, tini, docker-init), else from the children of every
+  # supervisor it reaches from PID 1. Both refuse when no candidate catches the signal, in
+  # one stderr line naming each one and why, and never signal a process that does not
+  # catch it: a wrapper that is not PID 1 would be stopped or killed by it.
   def signal_master(signal, container:)
-    case role.workers.master
-    when "pid1"
+    if role.workers.master == "pid1"
       docker :kill, "--signal=#{signal}", container
-    when "child"
-      docker :exec, container, *shell([
-        oldest_child_of("1"),
-        "if [ -z \"$c\" ]; then echo \"no child of PID 1 to signal\" 1>&2; exit 1; fi;",
-        "t=$c;",
-        kill_if_caught(signal)
-      ])
     else
       docker :exec, container, *shell([
-        "p=1;",
-        "while true; do",
-        *process_name_of("$p"),
-        "case \"$n\" in #{Dash::Configuration::Role::Workers::SUPERVISORS.map(&:shellescape).join("|")}) ;; *) break;; esac;",
-        oldest_child_of("$p"),
-        "if [ -z \"$c\" ]; then echo \"no child of $n (PID $p) to signal\" 1>&2; exit 1; fi;",
-        "p=$c;",
-        "done;",
-        "t=$p;",
-        kill_if_caught(signal)
+        *master_selection(signal, descend: role.workers.master == "auto"),
+        *refuse_without_master(signal),
+        *kill_if_caught(signal)
       ])
     end
   end
@@ -273,25 +262,24 @@ class Dash::Commands::App < Dash::Commands::Base
   end
 
   # What `dash doctor` asks a host about Thruster, in one round trip: one running container
-  # of the role and its process names from PID 1 down past any init (`docker run --init`,
-  # tini, dumb-init) to the first process that is not one, space-separated, a tab before
-  # them; then that container's HTTP_PORT and THRUSTER_HTTP_PORT lines. The env is filtered
-  # on the host, so nothing else of it - the app's secrets live there - crosses SSH. An
-  # empty line when nothing runs, ACTIVE_CONTAINERS_UNREADABLE when docker could not list
-  # the containers.
-  def serving_probe
-    inits = Dash::Configuration::Role::Workers::INITS.map(&:shellescape).join("|")
+  # of the role and the names from its PID 1 down to the master `master: auto` selects
+  # (#master_selection, by the role's `signals/up`), space-separated, a tab before them;
+  # when no master is selected, PID 1 and the supervisors below it. Then that container's
+  # HTTP_PORT and THRUSTER_HTTP_PORT lines. The env is filtered on the host, so nothing
+  # else of it - the app's secrets live there - crosses SSH. An empty line when nothing
+  # runs, ACTIVE_CONTAINERS_UNREADABLE when docker could not list the containers.
+  # `proc_root` stands in for the container's /proc in tests.
+  def serving_probe(proc_root: PROC_ROOT)
+    root = proc_root.shellescape
     names = shell([
-      "p=1; s=;",
-      "while true; do",
-      *process_name_of("$p"),
-      "s=\"${s:+$s }$n\";",
-      "case \"$n\" in #{inits}) ;; *) break;; esac;",
-      *oldest_child_of("$p"),
-      "if [ -z \"$c\" ]; then break; fi;",
-      "p=$c;",
-      "done;",
-      "echo \"$s\""
+      *master_selection(role.workers&.signal_up, descend: true, proc_root: proc_root),
+      "if [ -n \"$t\" ]; then sn=; x=$t;",
+      "while [ -n \"$x\" ] && [ \"$x\" != 0 ]; do",
+      *process_name_of("$x", proc_root: proc_root),
+      "sn=\"$n${sn:+ $sn}\";",
+      "x=$(sed -n \"s/^PPid:[[:space:]]*//p\" #{root}/$x/status 2>/dev/null);",
+      "done; fi;",
+      "echo \"$sn\""
     ])
 
     shell [
@@ -422,37 +410,99 @@ class Dash::Commands::App < Dash::Commands::Base
     end
 
     # Sets `n` to the name of process `pid` (a PID or a shell variable) inside the
-    # container: its comm, else the basename of its argv[0]. The one read #signal_master
-    # and #serving_probe share, so `master: auto` and `dash doctor` agree on a name, and
-    # both walk to the oldest child with #oldest_child_of.
-    def process_name_of(pid)
+    # container: its comm, else the basename of its argv[0]. The one read #master_selection
+    # and #serving_probe share, so `master: auto` and `dash doctor` agree on a name.
+    def process_name_of(pid, proc_root: PROC_ROOT)
+      root = proc_root.shellescape
       [
-        "n=$(cat /proc/#{pid}/comm 2>/dev/null);",
-        "if [ -z \"$n\" ]; then n=$(tr \"\\000\" \"\\n\" < /proc/#{pid}/cmdline 2>/dev/null | head -n 1); n=${n##*/}; fi;"
+        "n=$(cat #{root}/#{pid}/comm 2>/dev/null);",
+        "if [ -z \"$n\" ]; then n=$(tr \"\\000\" \"\\n\" < #{root}/#{pid}/cmdline 2>/dev/null | head -n 1); n=${n##*/}; fi;"
       ]
     end
 
-    # Sets `c` to the lowest PID whose parent is `parent` (a PID or a shell variable), or to
-    # nothing: the oldest child, as PIDs count up from the container's start.
-    def oldest_child_of(parent)
+    # Sets `t` to the app server's master inside the container, or to nothing, and `rs` to
+    # why each candidate was skipped. Exits and prints nothing, so #signal_master and
+    # #serving_probe share it and cannot disagree.
+    #
+    # With `descend`, a PID 1 that is not a supervisor is `t` itself; otherwise the
+    # candidates are the children of every supervisor reached from PID 1 through
+    # supervisors only (a supervisor-named child is descended, never a candidate). Without
+    # it, they are the children of PID 1. A candidate is skipped when it is a zombie, has an
+    # empty command line, or (with a `signal`) has no handler for it in its SigCgt mask.
+    # Among the rest, in PID order, the first that is the parent of a process whose command
+    # line contains `workers/process_pattern` wins - the master forks the workers - else the
+    # first. `sw` names the supervisors read, `sn` their names, for the refusal and the probe.
+    def master_selection(signal, descend:, proc_root: PROC_ROOT)
+      root = proc_root.shellescape
+      supervisors = Dash::Configuration::Role::Workers::SUPERVISORS.map(&:shellescape).join("|")
+      pattern = (role.workers&.process_pattern || Dash::Configuration::Role::Workers::DEFAULT_PROCESS_PATTERN).shellescape
+      pid1 = descend ? "case \"$n\" in #{supervisors}) sq=1;; *) t=1;; esac;" : "sq=1;"
+
       [
-        "c=;",
-        "for q in $(ls /proc | grep -E \"^[0-9]+$\" | sort -n); do",
-        "if grep -qE \"^PPid:[[:space:]]+#{parent}$\" /proc/$q/status 2>/dev/null; then c=$q; break; fi;",
-        "done;"
+        "t=; sq=; sw=; sn=; cd=; ck=; rs=;",
+        "l=$(ls #{root} | grep -E \"^[0-9]+$\" | sort -n);",
+        *process_name_of("1", proc_root: proc_root),
+        pid1,
+        "if [ -n \"$sq\" ]; then sw=\"$n (PID 1)\"; sn=$n; fi;",
+        "while [ -n \"$sq\" ]; do",
+        "p=${sq%% *}; sq=${sq#\"$p\"}; sq=${sq# };",
+        "for x in $l; do",
+        "grep -qE \"^PPid:[[:space:]]+$p$\" #{root}/$x/status 2>/dev/null || continue;",
+        *([
+          *process_name_of("$x", proc_root: proc_root),
+          "case \"$n\" in #{supervisors}) sq=\"${sq:+$sq }$x\"; sw=\"$sw or $n (PID $x)\"; sn=\"$sn $n\"; continue;; esac;"
+        ] if descend),
+        "cd=\"${cd:+$cd }$x\";",
+        "done;",
+        "done;",
+        "for x in $(printf \"%s\\n\" $cd | sort -n); do",
+        "case \"$(sed -n \"s/^State:[[:space:]]*//p\" #{root}/$x/status 2>/dev/null)\" in Z*) rs=\"${rs:+$rs; }PID $x exited (zombie)\"; continue;; esac;",
+        "if [ -z \"$(tr -d \"\\000\" < #{root}/$x/cmdline 2>/dev/null)\" ]; then rs=\"${rs:+$rs; }PID $x has no command line\"; continue; fi;",
+        *(catches(signal, pid: "$x", proc_root: proc_root, otherwise: "rs=\"${rs:+$rs; }$n (PID $x) does not catch it\"; continue;") if signal),
+        "ck=\"${ck:+$ck }$x\";",
+        "done;",
+        "for x in $ck; do",
+        "for y in $l; do",
+        "grep -qE \"^PPid:[[:space:]]+$x$\" #{root}/$y/status 2>/dev/null || continue;",
+        "if tr \"\\000\" \" \" < #{root}/$y/cmdline 2>/dev/null | grep -qF -- #{pattern}; then t=$x; break 2; fi;",
+        "done;",
+        "done;",
+        "if [ -z \"$t\" ]; then t=${ck%% *}; fi;"
       ]
     end
 
-    # Sends `signal` to process `t` only when its SigCgt mask (hex, the low 32 bits hold
-    # every standard signal) shows a handler for it.
-    def kill_if_caught(signal)
+    # Exits with one stderr line when #master_selection selected nothing: every candidate
+    # and why it was skipped, or that the supervisors have no child at all.
+    def refuse_without_master(signal)
+      [
+        "if [ -z \"$t\" ]; then",
+        "if [ -z \"$rs\" ]; then echo \"no child of $sw to signal\" 1>&2;",
+        "else echo \"no child of $sw catches #{signal}: $rs\" 1>&2; fi;",
+        "exit 1;",
+        "fi;"
+      ]
+    end
+
+    # Sets `n` to the name of process `pid` and runs `otherwise` unless its SigCgt mask
+    # (hex, the low 32 bits hold every standard signal) shows a handler for `signal`. A mask
+    # that is missing or not hex - the process exited mid-read - counts as no handler, since
+    # shell arithmetic on it would end the whole script.
+    def catches(signal, pid:, proc_root: PROC_ROOT, otherwise:)
+      root = proc_root.shellescape
       bit = Dash::Configuration::Role::Workers::LINUX_SIGNAL_NUMBERS.fetch(signal) - 1
       [
-        "n=$(cat /proc/$t/comm 2>/dev/null);",
-        "m=$(sed -n \"s/^SigCgt:[[:space:]]*//p\" /proc/$t/status 2>/dev/null); m=${m#????????};",
-        "if [ -z \"$m\" ] || [ \"$(( 0x$m >> #{bit} & 1 ))\" -ne 1 ]; then",
-        "echo \"$n (PID $t) does not catch #{signal}, so it is not the master of the app server\" 1>&2; exit 1;",
-        "fi;",
+        *process_name_of(pid, proc_root: proc_root),
+        "m=$(sed -n \"s/^SigCgt:[[:space:]]*//p\" #{root}/#{pid}/status 2>/dev/null); m=${m#????????};",
+        "case \"$m\" in \"\"|*[!0-9a-fA-F]*) m=0;; esac;",
+        "if [ \"$(( 0x$m >> #{bit} & 1 ))\" -ne 1 ]; then #{otherwise} fi;"
+      ]
+    end
+
+    # Sends `signal` to process `t` only when it catches it: #master_selection checked its
+    # candidates, but `master: auto` takes a PID 1 that is not a supervisor as it is.
+    def kill_if_caught(signal)
+      [
+        *catches(signal, pid: "$t", otherwise: "echo \"$n (PID $t) does not catch #{signal}, so it is not the master of the app server\" 1>&2; exit 1;"),
         "kill -s #{signal} $t"
       ]
     end

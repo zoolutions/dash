@@ -1,0 +1,17 @@
+servers:
+  web:
+    hosts:
+      - vm1
+      - vm2
+  workers:
+    hosts:
+      - vm3
+    # The stand-in preforking server under a stand-in Thruster at PID 1, with an older
+    # child of PID 1 ahead of it that catches nothing: `master: auto` must still find it.
+    cmd: supervised-entry
+    healthcheck: false
+    workers:
+      memory: 1M
+      base_memory: 1M
+      max: 4
+      process_pattern: cluster-worker

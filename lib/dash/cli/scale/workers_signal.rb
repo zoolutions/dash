@@ -126,8 +126,8 @@ class Dash::Cli::Scale::WorkersSignal
     end
 
     # A signal that cannot be delivered (the container is gone, the image has no sh, or
-    # `master: child` or `auto` found no child of a supervisor or a process that does not
-    # catch it) leaves the host to a re-boot.
+    # `master: child` or `auto` found no candidate that catches it) leaves the host to a
+    # re-boot.
     def send_signals(sshkit, app, host, container, signal, times)
       times.times { sshkit.execute(*app.signal_master(signal, container: container)) }
       true

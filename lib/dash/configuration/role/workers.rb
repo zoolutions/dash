@@ -8,11 +8,14 @@
 class Dash::Configuration::Role::Workers
   ENV_NAME = /\A[A-Za-z_][A-Za-z0-9_]*\z/
   MASTERS = %w[ pid1 child auto ]
+  DEFAULT_PROCESS_PATTERN = "cluster worker"
 
   # Processes that run the app server as their child and do not pass worker signals on.
-  # `master: auto` reads the name of PID 1 inside the container at signal time and, while
-  # it is one of these, goes down to its oldest child (`docker run --init` puts docker-init
-  # above Thruster above Puma).
+  # `master: auto` reads the name of PID 1 inside the container at signal time and, when
+  # it is one of these, picks the master from the children of every one of these it reaches
+  # from PID 1 (`docker run --init` puts docker-init above Thruster above Puma): the child
+  # that catches the signal and forks the workers, else the first that catches it
+  # (Dash::Commands::App#master_selection).
   THRUSTER = %w[ thrust thruster ]
   INITS = %w[ tini dumb-init docker-init ]
   SUPERVISORS = THRUSTER + INITS
@@ -46,7 +49,7 @@ class Dash::Configuration::Role::Workers
     @max = @config.key?("max") ? integer("max", nil) : nil
     @step = step_value
     @signals = signals_value
-    @process_pattern = string("process_pattern", "cluster worker")
+    @process_pattern = string("process_pattern", DEFAULT_PROCESS_PATTERN)
     @master = master_value
 
     validate!

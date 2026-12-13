@@ -5,9 +5,14 @@ require_relative "../autoscale/signal/fakes"
 # must match a known read-only shape. A new tool, or a diagnostic that grows a new
 # command, fails here until the shape is reviewed and added.
 class McpReadOnlyTest < McpTestCase
-  # doctor: one container's PID 1 name and its HTTP_PORT lines (Dash::Commands::App#serving_probe).
-  SERVING_PROBE = Regexp.new("\\A#{Regexp.escape(<<~'PROBE'.chomp).sub("FILTERS", "( --filter \\S+)+")}\\z")
-    sh -c 'c=$( { docker psFILTERS --format "{{.Names}}" || echo --unreadable-- ; } | head -n 1); if [ -z "$c" ] || [ "$c" = --unreadable-- ]; then echo "$c"; exit 0; fi; n=$(docker exec "$c" sh -c '\''p=1; s=; while true; do n=$(cat /proc/$p/comm 2>/dev/null); if [ -z "$n" ]; then n=$(tr "\000" "\n" < /proc/$p/cmdline 2>/dev/null | head -n 1); n=${n##*/}; fi; s="${s:+$s }$n"; case "$n" in tini|dumb-init|docker-init) ;; *) break;; esac; c=; for q in $(ls /proc | grep -E "^[0-9]+$" | sort -n); do if grep -qE "^PPid:[[:space:]]+$p$" /proc/$q/status 2>/dev/null; then c=$q; break; fi; done; if [ -z "$c" ]; then break; fi; p=$c; done; echo "$s"'\'' 2>/dev/null < /dev/null); printf "%s\t%s\n" "$c" "$n"; docker inspect --format "{{range .Config.Env}}{{println .}}{{end}}" "$c" 2>/dev/null | grep -E "^(THRUSTER_)?HTTP_PORT=" || true'
+  # doctor: one container's names from PID 1 down to the master `master: auto` selects,
+  # and its HTTP_PORT lines (Dash::Commands::App#serving_probe). A role with worker signals
+  # adds the handler check, by its `signals/up` bit (BIT); PATTERN is `workers/process_pattern`.
+  SERVING_PROBE_CATCH = Regexp.escape(<<~'CATCH'.chomp).sub("BIT") { "\\d+" }
+    n=$(cat /proc/$x/comm 2>/dev/null); if [ -z "$n" ]; then n=$(tr "\000" "\n" < /proc/$x/cmdline 2>/dev/null | head -n 1); n=${n##*/}; fi; m=$(sed -n "s/^SigCgt:[[:space:]]*//p" /proc/$x/status 2>/dev/null); m=${m#????????}; case "$m" in ""|*[!0-9a-fA-F]*) m=0;; esac; if [ "$(( 0x$m >> BIT & 1 ))" -ne 1 ]; then rs="${rs:+$rs; }$n (PID $x) does not catch it"; continue; fi;
+  CATCH
+  SERVING_PROBE = Regexp.new("\\A#{Regexp.escape(<<~'PROBE'.chomp).sub("FILTERS", "( --filter \\S+)+").sub("CATCH") { "(?: #{SERVING_PROBE_CATCH})?" }.sub("PATTERN") { "(?:[\\w.:@,+-]|\\\\.)+" }}\\z")
+    sh -c 'c=$( { docker psFILTERS --format "{{.Names}}" || echo --unreadable-- ; } | head -n 1); if [ -z "$c" ] || [ "$c" = --unreadable-- ]; then echo "$c"; exit 0; fi; n=$(docker exec "$c" sh -c '\''t=; sq=; sw=; sn=; cd=; ck=; rs=; l=$(ls /proc | grep -E "^[0-9]+$" | sort -n); n=$(cat /proc/1/comm 2>/dev/null); if [ -z "$n" ]; then n=$(tr "\000" "\n" < /proc/1/cmdline 2>/dev/null | head -n 1); n=${n##*/}; fi; case "$n" in thrust|thruster|tini|dumb-init|docker-init) sq=1;; *) t=1;; esac; if [ -n "$sq" ]; then sw="$n (PID 1)"; sn=$n; fi; while [ -n "$sq" ]; do p=${sq%% *}; sq=${sq#"$p"}; sq=${sq# }; for x in $l; do grep -qE "^PPid:[[:space:]]+$p$" /proc/$x/status 2>/dev/null || continue; n=$(cat /proc/$x/comm 2>/dev/null); if [ -z "$n" ]; then n=$(tr "\000" "\n" < /proc/$x/cmdline 2>/dev/null | head -n 1); n=${n##*/}; fi; case "$n" in thrust|thruster|tini|dumb-init|docker-init) sq="${sq:+$sq }$x"; sw="$sw or $n (PID $x)"; sn="$sn $n"; continue;; esac; cd="${cd:+$cd }$x"; done; done; for x in $(printf "%s\n" $cd | sort -n); do case "$(sed -n "s/^State:[[:space:]]*//p" /proc/$x/status 2>/dev/null)" in Z*) rs="${rs:+$rs; }PID $x exited (zombie)"; continue;; esac; if [ -z "$(tr -d "\000" < /proc/$x/cmdline 2>/dev/null)" ]; then rs="${rs:+$rs; }PID $x has no command line"; continue; fi;CATCH ck="${ck:+$ck }$x"; done; for x in $ck; do for y in $l; do grep -qE "^PPid:[[:space:]]+$x$" /proc/$y/status 2>/dev/null || continue; if tr "\000" " " < /proc/$y/cmdline 2>/dev/null | grep -qF -- PATTERN; then t=$x; break 2; fi; done; done; if [ -z "$t" ]; then t=${ck%% *}; fi; if [ -n "$t" ]; then sn=; x=$t; while [ -n "$x" ] && [ "$x" != 0 ]; do n=$(cat /proc/$x/comm 2>/dev/null); if [ -z "$n" ]; then n=$(tr "\000" "\n" < /proc/$x/cmdline 2>/dev/null | head -n 1); n=${n##*/}; fi; sn="$n${sn:+ $sn}"; x=$(sed -n "s/^PPid:[[:space:]]*//p" /proc/$x/status 2>/dev/null); done; fi; echo "$sn"'\'' 2>/dev/null < /dev/null); printf "%s\t%s\n" "$c" "$n"; docker inspect --format "{{range .Config.Env}}{{println .}}{{end}}" "$c" 2>/dev/null | grep -E "^(THRUSTER_)?HTTP_PORT=" || true'
   PROBE
 
   READ_ONLY_CAPTURES = [
@@ -129,6 +134,18 @@ class McpReadOnlyTest < McpTestCase
 
     assert_match "cat /var/run/my\\ app+1/stats.json 2>", command
     assert READ_ONLY_CAPTURES.any? { |shape| shape.match?(command) }, command
+  end
+
+  test "the serving probe stays in the allowlist with and without worker signals, whatever the pattern" do
+    [ nil, { "memory" => "900M" }, { "process_pattern" => "cluster-worker", "signals" => { "up" => "USR1" } }, { "signals" => false } ].each do |workers|
+      web = { "hosts" => [ "1.1.1.1" ] }.merge(workers ? { "workers" => workers } : {})
+      config = Dash::Configuration.new({ service: "app", image: "dhh/app", registry: { "username" => "dhh", "password" => "secret" }, builder: { "arch" => "amd64" },
+        servers: { "web" => web } }, version: "999")
+      command = Dash::Commands::App.new(config, role: config.role("web"), host: "1.1.1.1").serving_probe.join(" ")
+
+      assert_match SERVING_PROBE, command
+      assert_no_match(/kill/, command)
+    end
   end
 
   test "the doctor says it left the registry check out" do

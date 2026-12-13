@@ -25,7 +25,7 @@ class DiagnosticsDoctorThrusterChecksTest < DiagnosticsTestCase
     stub_probe "app-web-999\tthrust\n"
 
     web.workers.stubs(:master).returns("child")
-    assert_equal "Thruster wraps web: worker signals go to its oldest child (`master: child`); see Serving without Thruster", results.first.last
+    assert_equal "Thruster wraps web: worker signals go to the child of PID 1 that catches them (`master: child`); see Serving without Thruster", results.first.last
 
     web.workers.stubs(:master).returns("pid1")
     assert_equal "Thruster wraps web: `master: pid1` sends worker signals to Thruster, which does not pass them on; " \
