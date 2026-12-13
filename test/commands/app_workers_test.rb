@@ -112,11 +112,11 @@ class CommandsAppWorkersTest < ActiveSupport::TestCase
 
     assert command.start_with?("docker exec app-web-123 sh -c '"), command
     assert_match "/proc/1/comm", command
-    assert_match "tr \"\\000\" \"\\n\" < /proc/1/cmdline", command
+    assert_match "tr \"\\000\" \"\\n\" 2>/dev/null < /proc/1/cmdline", command
     assert_match "case \"$n\" in thrust|thruster|tini|dumb-init|docker-init) s=1;; *) t=1; s=;; esac;", command
     assert_match "case \"$n\" in thrust|thruster|tini|dumb-init|docker-init) sw=\"$sw or $n (PID $x)\";", command
     assert_match "^PPid:[[:space:]]+$p$", command
-    assert_match "sq=\"$k${sq:+ $sq}\"; continue;", command
+    assert_match "if [ -n \"$k\" ]; then sq=\"$k${sq:+ $sq}\"; fi; continue;", command
     assert_match "grep -qF -- cluster\\ worker;", command
     assert_match "$(( 0x$m >> 20 & 1 ))", command
     assert_match "does not catch TTIN, so it is not the master of the app server", command

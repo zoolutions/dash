@@ -107,6 +107,23 @@ class CommandsAppMasterSelectionTest < ActiveSupport::TestCase
     assert_selects 9, tree
   end
 
+  test "a supervisor child without children is passed over without a stray read" do
+    assert_selects 8, { 1 => docker_init, 5 => tini.merge(ppid: 1), 8 => MASTER.merge(ppid: 1) }
+  end
+
+  test "a chain of childless supervisors still refuses in one line" do
+    tree = { 1 => docker_init, 5 => tini.merge(ppid: 1), 6 => { comm: "dumb-init", cmdline: "dumb-init", ppid: 5 }, 7 => SLEEPER.merge(ppid: 1) }
+
+    assert_refuses "no child of docker-init (PID 1) or tini (PID 5) or dumb-init (PID 6) catches TTOU: sleep (PID 7) does not catch it", tree
+  end
+
+  test "a process gone between the listing and the read is skipped without a shell error" do
+    tree = { 1 => thrust, 6 => SLEEPER.merge(ppid: 1, cmdline: nil, comm: ""), 8 => MASTER.merge(ppid: 1) }
+
+    assert_selects 8, tree
+    assert_refuses "no child of thrust (PID 1) catches TTOU: PID 6 has no command line", tree.except(8)
+  end
+
   test "the refusal lists the candidates in the order the walk took them" do
     tree = { 1 => docker_init, 7 => thrust.merge(ppid: 1), 8 => SLEEPER.merge(ppid: 1), 9 => { comm: "agent", cmdline: "agent", ppid: 7 } }
 
@@ -231,7 +248,7 @@ class CommandsAppMasterSelectionTest < ActiveSupport::TestCase
           path = File.join(proc_root, pid.to_s)
           FileUtils.mkdir_p path
           File.write File.join(path, "comm"), process[:comm].empty? ? "" : "#{process[:comm]}\n"
-          File.write File.join(path, "cmdline"), process[:cmdline].empty? ? "" : "#{process[:cmdline]}\0"
+          File.write File.join(path, "cmdline"), process[:cmdline].empty? ? "" : "#{process[:cmdline]}\0" if process[:cmdline]
           File.write File.join(path, "status"), "Name:\t#{process[:comm]}\nState:\t#{process[:state] || "S (sleeping)"}\nPPid:\t#{process[:ppid]}\nSigCgt:\t#{process[:mask] || mask(process[:catches])}\n"
         end
         yield proc_root

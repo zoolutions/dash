@@ -412,11 +412,13 @@ class Dash::Commands::App < Dash::Commands::Base
     # Sets `n` to the name of process `pid` (a PID or a shell variable) inside the
     # container: its comm, else the basename of its argv[0]. The one read #master_selection
     # and #serving_probe share, so `master: auto` and `dash doctor` agree on a name.
+    # Every `<` read puts `2>/dev/null` first: the shell reports a failed `<` (a process
+    # gone mid-walk) on its own stderr, which a `2>` after it does not cover.
     def process_name_of(pid, proc_root: PROC_ROOT)
       root = proc_root.shellescape
       [
         "n=$(cat #{root}/#{pid}/comm 2>/dev/null);",
-        "if [ -z \"$n\" ]; then n=$(tr \"\\000\" \"\\n\" < #{root}/#{pid}/cmdline 2>/dev/null | head -n 1); n=${n##*/}; fi;"
+        "if [ -z \"$n\" ]; then n=$(tr \"\\000\" \"\\n\" 2>/dev/null < #{root}/#{pid}/cmdline | head -n 1); n=${n##*/}; fi;"
       ]
     end
 
@@ -458,20 +460,20 @@ class Dash::Commands::App < Dash::Commands::Base
         "x=${sq%% *}; sq=${sq#\"$x\"}; sq=${sq# };",
         *([
           *process_name_of("$x", proc_root: proc_root),
-          "case \"$n\" in #{supervisors}) sw=\"$sw or $n (PID $x)\"; sn=\"$sn $n\"; p=$x;", *children, "sq=\"$k${sq:+ $sq}\"; continue;; esac;"
+          "case \"$n\" in #{supervisors}) sw=\"$sw or $n (PID $x)\"; sn=\"$sn $n\"; p=$x;", *children, "if [ -n \"$k\" ]; then sq=\"$k${sq:+ $sq}\"; fi; continue;; esac;"
         ] if descend),
         "cs=\"${cs:+$cs }$x\";",
         "done;",
         "for x in $cs; do",
         "case \"$(sed -n \"s/^State:[[:space:]]*//p\" #{root}/$x/status 2>/dev/null)\" in Z*) rs=\"${rs:+$rs; }PID $x exited (zombie)\"; continue;; esac;",
-        "if [ -z \"$(tr -d \"\\000\" < #{root}/$x/cmdline 2>/dev/null)\" ]; then rs=\"${rs:+$rs; }PID $x has no command line\"; continue; fi;",
+        "if [ -z \"$(tr -d \"\\000\" 2>/dev/null < #{root}/$x/cmdline)\" ]; then rs=\"${rs:+$rs; }PID $x has no command line\"; continue; fi;",
         *(catches(signal, pid: "$x", proc_root: proc_root, otherwise: "rs=\"${rs:+$rs; }$n (PID $x) does not catch it\"; continue;") if signal),
         "ck=\"${ck:+$ck }$x\";",
         "done;",
         "for x in $ck; do",
         "for y in $l; do",
         "grep -qE \"^PPid:[[:space:]]+$x$\" #{root}/$y/status 2>/dev/null || continue;",
-        "if tr \"\\000\" \" \" < #{root}/$y/cmdline 2>/dev/null | grep -qF -- #{pattern}; then t=$x; break 2; fi;",
+        "if tr \"\\000\" \" \" 2>/dev/null < #{root}/$y/cmdline | grep -qF -- #{pattern}; then t=$x; break 2; fi;",
         "done;",
         "done;",
         "if [ -z \"$t\" ]; then t=${ck%% *}; fi;"
