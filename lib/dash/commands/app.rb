@@ -431,7 +431,8 @@ class Dash::Commands::App < Dash::Commands::Base
     # empty command line, or (with a `signal`) has no handler for it in its SigCgt mask.
     # Among the rest, in PID order, the first that is the parent of a process whose command
     # line contains `workers/process_pattern` wins - the master forks the workers - else the
-    # first. `sw` names the supervisors read, `sn` their names, for the refusal and the probe.
+    # first. `cs` holds the candidates and `ck` those that qualify; `sw` names the
+    # supervisors read and `sn` their names, for the refusal and the probe.
     def master_selection(signal, descend:, proc_root: PROC_ROOT)
       root = proc_root.shellescape
       supervisors = Dash::Configuration::Role::Workers::SUPERVISORS.map(&:shellescape).join("|")
@@ -439,7 +440,7 @@ class Dash::Commands::App < Dash::Commands::Base
       pid1 = descend ? "case \"$n\" in #{supervisors}) sq=1;; *) t=1;; esac;" : "sq=1;"
 
       [
-        "t=; sq=; sw=; sn=; cd=; ck=; rs=;",
+        "t=; sq=; sw=; sn=; cs=; ck=; rs=;",
         "l=$(ls #{root} | grep -E \"^[0-9]+$\" | sort -n);",
         *process_name_of("1", proc_root: proc_root),
         pid1,
@@ -452,10 +453,10 @@ class Dash::Commands::App < Dash::Commands::Base
           *process_name_of("$x", proc_root: proc_root),
           "case \"$n\" in #{supervisors}) sq=\"${sq:+$sq }$x\"; sw=\"$sw or $n (PID $x)\"; sn=\"$sn $n\"; continue;; esac;"
         ] if descend),
-        "cd=\"${cd:+$cd }$x\";",
+        "cs=\"${cs:+$cs }$x\";",
         "done;",
         "done;",
-        "for x in $(printf \"%s\\n\" $cd | sort -n); do",
+        "for x in $(printf \"%s\\n\" $cs | sort -n); do",
         "case \"$(sed -n \"s/^State:[[:space:]]*//p\" #{root}/$x/status 2>/dev/null)\" in Z*) rs=\"${rs:+$rs; }PID $x exited (zombie)\"; continue;; esac;",
         "if [ -z \"$(tr -d \"\\000\" < #{root}/$x/cmdline 2>/dev/null)\" ]; then rs=\"${rs:+$rs; }PID $x has no command line\"; continue; fi;",
         *(catches(signal, pid: "$x", proc_root: proc_root, otherwise: "rs=\"${rs:+$rs; }$n (PID $x) does not catch it\"; continue;") if signal),
