@@ -114,7 +114,7 @@ labels kit (canonical copy in docs-kit): never edit them in place.
 ## Workflow
 
 - **Verify:** `bundle exec rubocop --parallel` · `bundle exec ruby -Itest -e 'Dir["test/**/*_test.rb"].grep_v(/integration/).each { |f| require File.expand_path(f) }'` (unit, no Docker) · `bin/test` before merging when deploy/proxy/boot paths changed (Docker + the published proxy image at `MINIMUM_VERSION`)
-- **Specs:** fast loop `bundle exec ruby -Itest <test file>`; full suite `bin/test`; two worktrees at once: unit yes, integration one at a time (shared Docker daemon)
+- **Specs:** fast loop `bundle exec ruby -Itest <test file>`; full suite `bin/test`; two worktrees at once: unit yes, integration one at a time (shared Docker daemon); Takt jobs (`takt.yml`, image `.devcontainer/`) `takt run unit`, `takt run --env TEST=<files> test`, `takt run docs`, `takt run lint`; `docker` and `bin/test` stay local (jobs have no Docker daemon)
 - **CI:** required `Tests (Ruby 3.2)`, `3.3`, `3.4`, `4.0`, `cubic · AI code reviewer` (branch must be up to date); `RuboCop` and `GitHub Actions audit` report only; `Docs site / Build & test` on `docs/**` or `.github/workflows/docs-ci.yml`; full suite on the PR; failure report none
 - **Review bot:** cubic
 - **Merge:** squash — `gh pr merge <PR> --squash --delete-branch`; fallback after the gate, when only the ruleset's one-approval rule blocks: `--admin` (Critical Rules #1)

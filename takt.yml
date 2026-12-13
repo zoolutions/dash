@@ -1,0 +1,37 @@
+# Takt: https://takt.now/takt-yml/
+# Linux jobs run in .devcontainer/ (Ruby, tzdata, a Docker CLI), on any machine
+# of the fleet. Never the root Dockerfile: that is the production image.
+image: .devcontainer
+# Both bundles, from the repository root: docs/ is its own Rails app with its
+# own Gemfile. A no-op once the /usr/local/bundle volume is warm.
+prepare: 'root=$(git rev-parse --show-toplevel) && cd "$root" && bundle install --quiet && BUNDLE_GEMFILE=docs/Gemfile bundle install --quiet'
+
+# Commands the hook leaves in the agent's session. Jobs have no Docker daemon:
+# docker talks to the local one, and bin/test runs the integration suite's
+# real deploys against it.
+local:
+  - docker
+  - bin/test
+
+# A job starts in the caller's subdirectory, so each one cds to the root
+# first. Every job stops at 15 minutes.
+jobs:
+  # The unit suite (everything but test/integration); no Docker needed.
+  unit:
+    run: root=$(git rev-parse --show-toplevel) && cd "$root" && bundle exec ruby -Itest -e 'Dir["test/**/*_test.rb"].grep_v(/integration/).each { |f| require File.expand_path(f) }'
+    timeout: 15m
+
+  # takt run --env TEST="test/commander_test.rb test/cli/main_test.rb" test
+  # (paths from the repository root)
+  test:
+    run: 'root=$(git rev-parse --show-toplevel) && cd "$root" && bundle exec ruby -Itest -e "ARGV.each { |f| require File.expand_path(f) }" ${TEST:?set TEST to the test files, e.g. takt run --env TEST=test/commander_test.rb test}'
+    timeout: 15m
+
+  # The docs site's specs (docs/spec), in its own bundle.
+  docs:
+    run: root=$(git rev-parse --show-toplevel) && cd "$root/docs" && bundle exec rspec
+    timeout: 15m
+
+  lint:
+    run: root=$(git rev-parse --show-toplevel) && cd "$root" && bundle exec rubocop --parallel
+    timeout: 15m

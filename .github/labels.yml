@@ -183,6 +183,9 @@ paths:
   "test/{report,timings,otel_shipper}_test.rb": observability
   "test/report/**/*": observability
   ".github/**/*": devops
+  ".devcontainer/**/*": devops
+  "takt.yml": devops
+  "test/takt_devcontainer_test.rb": devops
   "bin/release": devops
   "rakelib/**/*": devops
   "**/Dockerfile*": devops
