@@ -31,13 +31,14 @@ class Dash::Cli::App::WorkerPlan
       super
     end
 
-    # The workers a container runs: the booted ones of a fresh dash-puma file, else the
-    # processes counted. Nil when the containers could not be listed.
+    # The workers a container runs: the booted ones of a fresh cluster-mode dash-puma file,
+    # else the processes counted. Nil when the containers could not be listed.
     def live(container)
       Dash::Cli::App::WorkerPlan.live_workers(counts, puma, container)
     end
 
-    # What a signal changes: Puma's own target from a fresh file, else the processes counted.
+    # What a signal changes: Puma's own target from a fresh cluster-mode file, else the
+    # processes counted.
     def signalled(container)
       Dash::Cli::App::WorkerPlan.signalled_workers(counts, puma, container)
     end

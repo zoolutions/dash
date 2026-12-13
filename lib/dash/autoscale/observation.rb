@@ -8,8 +8,8 @@
 #
 # A worker ladder (Dash::Configuration::Role#workers_ladder?) also keeps, per host that runs
 # a container of it, what Dash::Autoscale::WorkerLadder climbs on - from the same read:
-# - live: each container's workers (Puma's worker target from a fresh dash-puma file, the
-#   count the signals move, else as `docker top` counts them), nil when it could not;
+# - live: each container's workers (Puma's worker target from a fresh cluster-mode dash-puma
+#   file, the count the signals move, else as `docker top` counts them), nil when it could not;
 # - base: the count a deploy computes there (CPUs × per_cpu, within the fit and the bounds),
 #   nil when its CPUs (or, with a memory budget, its memory) could not be read: a deploy
 #   would fall back to min, which is no base to scale in to;
@@ -45,7 +45,7 @@ class Dash::Autoscale::Observation
   end
 
   # A container's workers for the ladder to step from: Puma's own target with a fresh
-  # dash-puma file, which is what the signals move (Dash::Cli::Scale::WorkersSignal), so a
+  # cluster-mode dash-puma file, which is what the signals move (Dash::Cli::Scale::WorkersSignal), so a
   # step taken mid-change (a worker booting or exiting) is never applied twice; booted and
   # target are the same once it settles. The counted workers without one.
   def self.settled(replica)
