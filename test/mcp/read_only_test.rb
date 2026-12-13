@@ -17,7 +17,7 @@ class McpReadOnlyTest < McpTestCase
     /\Adocker inspect \S+ --format '\{\{range \.Mounts\}\}\{\{println \.Destination\}\}\{\{end\}\}'\z/,   # doctor: proxy socket
     /\Ass -ltnH sport = :\d+\z/,                                                                          # doctor: ports
     /\Adocker ps( --filter \S+)+ --format "\{\{\.Names\}\}\\t\{\{\.Status\}\}"\z/,                          # scale status
-    %r{\Ash -c 'date \+%s; \{ docker ps( --filter \S+)+ --format "\{\{\.Names\}\}" \|\| echo --unreadable-- ; \} \| while read name; do if \[ "\$name" = --unreadable-- \]; then echo "\$name"; else printf "%s\\t%s\\n" "\$name" "\$\(docker exec "\$name" cat (?:[\w./:@,-]|\\.)+ 2>/dev/null < /dev/null \| tr -d "\\n"\)"; fi; done'\z}, # dash-puma stats files
+    %r{\Ash -c 'date \+%s; \{ docker ps( --filter \S+)+ --format "\{\{\.Names\}\}" \|\| echo --unreadable-- ; \} \| while read name; do if \[ "\$name" = --unreadable-- \]; then echo "\$name"; else printf "%s\\t%s\\n" "\$name" "\$\(docker exec "\$name" cat (?:[\w./:@,+-]|\\.)+ 2>/dev/null < /dev/null \| tr -d "\\n"\)"; fi; done'\z}, # dash-puma stats files
     /\Adocker ps( --filter \S+)+ --format '\{\{json \.\}\}(\{\{"\\t"\}\}\{\{json \(\.Label "role"\)\}\})?' \|\| echo --unreadable-- ; echo --%-- ; docker ps --quiet( --filter \S+)+ \| xargs -r docker stats --no-stream --format '\{\{json \.\}\}' \|\| echo --stats-unreadable--\z/, # container stats
     %r{\Acat \S+/autoscale/(heartbeat|state)\.json 2> /dev/null \|\| echo ""\z},                                      # autoscale state
     %r{\Agrep -H "" \S+/autoscale/pause/\* 2> /dev/null \|\| true\z},                                             # autoscale pauses
@@ -118,10 +118,10 @@ class McpReadOnlyTest < McpTestCase
 
   test "the dash-puma read stays in the allowlist with a shell-escaped DASH_PUMA_STATS" do
     config = Dash::Configuration.new({ service: "app", image: "dhh/app", registry: { "username" => "dhh", "password" => "secret" }, builder: { "arch" => "amd64" },
-      servers: { "web" => { "hosts" => [ "1.1.1.1" ], "env" => { "clear" => { "DASH_PUMA_STATS" => "/var/run/my app/stats.json" } } } } }, version: "999")
+      servers: { "web" => { "hosts" => [ "1.1.1.1" ], "env" => { "clear" => { "DASH_PUMA_STATS" => "/var/run/my app+1/stats.json" } } } } }, version: "999")
     command = Dash::Commands::App.new(config, role: config.role("web"), host: "1.1.1.1").puma_stats.join(" ")
 
-    assert_match "cat /var/run/my\\ app/stats.json 2>", command
+    assert_match "cat /var/run/my\\ app+1/stats.json 2>", command
     assert READ_ONLY_CAPTURES.any? { |shape| shape.match?(command) }, command
   end
 
