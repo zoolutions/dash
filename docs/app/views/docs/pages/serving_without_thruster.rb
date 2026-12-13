@@ -148,10 +148,10 @@ class Views::Docs::Pages::ServingWithoutThruster < DocsUI::Page
     DocsUI::Section("What dash doctor checks") do
       md <<~'MD'
         `dash doctor` (and its `--json`) reads one running container per host,
-        under **Thruster**, in one round trip: PID 1's name, read the way
-        `master: auto` reads it and followed down past an init (`docker run
-        --init`, tini, dumb-init), and the container's `HTTP_PORT` and
-        `THRUSTER_HTTP_PORT` lines, filtered on the host so the rest of its env,
+        under **Thruster**, in one round trip: the names from PID 1 down to the
+        master `master: auto` would signal, through any init (`docker run
+        --init`, tini, dumb-init) and Thruster, each of them listed by name; and
+        the container's `HTTP_PORT` and `THRUSTER_HTTP_PORT` lines, filtered on the host so the rest of its env,
         secrets included, never leaves it. It warns, never fails, when:
 
         - Thruster (`thrust` or `thruster`) fronts the app server of a role with `workers:` or

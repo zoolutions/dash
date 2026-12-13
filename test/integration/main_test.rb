@@ -128,6 +128,34 @@ class MainTest < IntegrationTest
     assert_equal 1, wait_for_live_workers(:vm3, "app_with_roles-workers-workers-#{second_version}", 1)
   end
 
+  # A stand-in Thruster at PID 1 with an adopted sleeper as its oldest child (#241):
+  # `master: auto` skips the sleeper and signals the server, in the same container.
+  test "app with workers under a supervisor with an older child" do
+    @app = "app_with_roles"
+
+    version = latest_app_version
+    container = "app_with_roles-workers-supervised-#{version}"
+
+    output = kamal :deploy, "-d", "supervised", capture: true
+    computed = Integer(output[/Booting workers on vm3 with (\d+) workers? in WEB_CONCURRENCY \(computed; /, 1] || flunk(output))
+    assert_equal computed, wait_for_live_workers(:vm3, container, computed)
+    id = container_id(:vm3, container)
+
+    up = computed == 4 ? 3 : computed + 1
+    output = kamal :scale, :workers, :workers, up.to_s, "-d", "supervised", capture: true
+    assert_no_match "Could not send", output
+    assert_equal up, live_workers(:vm3, container)
+
+    output = kamal :scale, :workers, :workers, "1", "-d", "supervised", capture: true
+    assert_no_match "Could not send", output
+    assert_equal 1, live_workers(:vm3, container)
+
+    assert_equal id, container_id(:vm3, container), "the container was re-booted instead of signalled"
+    logs = vm_exec(:vm3, "docker logs #{container} 2>&1", capture: true)
+    assert_match(up > computed ? "got TTIN" : "got TTOU", logs)
+    assert_match "got TTOU", logs
+  end
+
   test "app with replicas" do
     @app = "app_with_roles"
 
@@ -426,6 +454,10 @@ class MainTest < IntegrationTest
       assert_match /KAMAL_RECORDED_AT=\d\d\d\d-\d\d-\d\dT\d\d:\d\d:\d\dZ/, output
       assert_match "KAMAL_HOSTS=vm1,vm2", output
       assert_match "KAMAL_ROLES=web", output
+    end
+
+    def container_id(host, container)
+      vm_exec(host, "docker inspect --format {{.Id}} #{container}", capture: true).strip
     end
 
     # The workers `docker top` shows in a container, counted the way dash counts them.

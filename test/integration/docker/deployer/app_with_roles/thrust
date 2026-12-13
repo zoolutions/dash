@@ -1,0 +1,9 @@
+#!/bin/sh
+# A stand-in for Thruster at PID 1, for the supervised `workers:` integration test: it
+# starts the app server as its child and passes no worker signal on. Named thrust, so
+# /proc/1/comm reads thrust and `master: auto` looks past it.
+/usr/local/bin/cluster-server &
+server=$!
+# The nginx base image stops with SIGQUIT.
+trap 'kill $server; exit 0' TERM INT QUIT
+while true; do sleep 3600 & wait $!; done

@@ -78,7 +78,7 @@ class Dash::Diagnostics::Doctor::ThrusterChecks
     def wrap_warning(role)
       case role.workers&.master
       when "auto" then "Thruster wraps #{role}: worker signals go through `master: auto`; #{SEE}"
-      when "child" then "Thruster wraps #{role}: worker signals go to its oldest child (`master: child`); #{SEE}"
+      when "child" then "Thruster wraps #{role}: worker signals go to the child of PID 1 that catches them (`master: child`); #{SEE}"
       when "pid1" then "Thruster wraps #{role}: `master: pid1` sends worker signals to Thruster, which does not pass them on; set `master: auto`; #{SEE}"
       else "Thruster wraps #{role}, which dash scales: dash-proxy already compresses, caches and buffers in front of each container; #{SEE}"
       end

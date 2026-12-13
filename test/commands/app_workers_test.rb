@@ -89,33 +89,37 @@ class CommandsAppWorkersTest < ActiveSupport::TestCase
     assert_equal "docker kill --signal=TTIN app-plain-123", new_command(role: "plain", host: "1.1.1.4").signal_master("TTIN", container: "app-plain-123").join(" ")
   end
 
-  test "signal_master with master: child sends the signal to the oldest child of PID 1" do
+  test "signal_master with master: child picks from the children of PID 1 only, in one docker exec" do
     command = new_command(role: "thrust", host: "1.1.1.2").signal_master("TTOU", container: "app-thrust-123").join(" ")
 
     assert command.start_with?("docker exec app-thrust-123 sh -c '"), command
     assert_match "sort -n", command
-    assert_match "^PPid:[[:space:]]+1$", command
-    assert_match "t=$c;", command
+    assert_match "; s=1; ", command
+    assert_match "^PPid:[[:space:]]+$p$", command
+    assert_match "State:", command
     assert_match "SigCgt", command
     assert_match "$(( 0x$m >> 21 & 1 ))", command
-    assert_match "does not catch TTOU", command
+    assert_match "grep -qF -- worker;", command
+    assert_match "no child of $sw catches TTOU: $rs", command
     assert_match "kill -s TTOU $t", command
-    assert_match "no child of PID 1 to signal", command
-    assert_no_match "docker-init", command
+    assert_no_match "docker-init", command, "child never descends a supervisor"
+    assert_equal 1, command.scan("docker ").size, command
     assert_not_includes command.delete_prefix("docker exec app-thrust-123 sh -c '").delete_suffix("'"), "'", "a quote would be rewritten by Base#shell"
   end
 
-  test "signal_master with master: auto goes down from PID 1 past every supervisor in one docker exec" do
+  test "signal_master with master: auto descends every supervisor from PID 1 in one docker exec" do
     command = new_command.signal_master("TTIN", container: "app-web-123").join(" ")
 
     assert command.start_with?("docker exec app-web-123 sh -c '"), command
-    assert_match "p=1;", command
-    assert_match "/proc/$p/comm", command
-    assert_match "tr \"\\000\" \"\\n\" < /proc/$p/cmdline", command
-    assert_match "case \"$n\" in thrust|thruster|tini|dumb-init|docker-init) ;;", command
+    assert_match "/proc/1/comm", command
+    assert_match "tr \"\\000\" \"\\n\" 2>/dev/null < /proc/1/cmdline", command
+    assert_match "case \"$n\" in thrust|thruster|tini|dumb-init|docker-init) s=1;; *) t=1; s=;; esac;", command
+    assert_match "case \"$n\" in thrust|thruster|tini|dumb-init|docker-init) sw=\"$sw or $n (PID $x)\";", command
     assert_match "^PPid:[[:space:]]+$p$", command
-    assert_match "t=$p;", command
+    assert_match "if [ -n \"$k\" ]; then sq=\"$k${sq:+ $sq}\"; fi; continue;", command
+    assert_match "grep -qF -- cluster\\ worker;", command
     assert_match "$(( 0x$m >> 20 & 1 ))", command
+    assert_match "does not catch TTIN, so it is not the master of the app server", command
     assert_match "kill -s TTIN $t", command
     assert_equal 1, command.scan("docker ").size, command
     assert_not_includes command.delete_prefix("docker exec app-web-123 sh -c '").delete_suffix("'"), "'", "a quote would be rewritten by Base#shell"
