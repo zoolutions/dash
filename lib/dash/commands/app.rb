@@ -429,34 +429,40 @@ class Dash::Commands::App < Dash::Commands::Base
     # supervisors only (a supervisor-named child is descended, never a candidate). Without
     # it, they are the children of PID 1. A candidate is skipped when it is a zombie, has an
     # empty command line, or (with a `signal`) has no handler for it in its SigCgt mask.
-    # Among the rest, in PID order, the first that is the parent of a process whose command
-    # line contains `workers/process_pattern` wins - the master forks the workers - else the
-    # first. `cs` holds the candidates and `ck` those that qualify; `sw` names the
-    # supervisors read and `sn` their names, for the refusal and the probe.
+    # The candidates are taken depth first: a supervisor's children in PID order, with a
+    # supervisor child's own candidates in its place, so the oldest-child walk of 4.5.0
+    # meets its target first. Among those that qualify, in that order, the first that is
+    # the parent of a process whose command line contains `workers/process_pattern` wins -
+    # the master forks the workers - else the first. `sq` is the walk still to take, `cs`
+    # the candidates, `ck` those that qualify; `sw` names the supervisors read and `sn`
+    # their names, for the refusal and the probe.
     def master_selection(signal, descend:, proc_root: PROC_ROOT)
       root = proc_root.shellescape
       supervisors = Dash::Configuration::Role::Workers::SUPERVISORS.map(&:shellescape).join("|")
       pattern = (role.workers&.process_pattern || Dash::Configuration::Role::Workers::DEFAULT_PROCESS_PATTERN).shellescape
-      pid1 = descend ? "case \"$n\" in #{supervisors}) sq=1;; *) t=1;; esac;" : "sq=1;"
+      # Sets `k` to the children of `$p`, in PID order.
+      children = [
+        "k=; for y in $l; do",
+        "if grep -qE \"^PPid:[[:space:]]+$p$\" #{root}/$y/status 2>/dev/null; then k=\"${k:+$k }$y\"; fi;",
+        "done;"
+      ]
+      pid1 = descend ? "case \"$n\" in #{supervisors}) s=1;; *) t=1; s=;; esac;" : "s=1;"
 
       [
-        "t=; sq=; sw=; sn=; cs=; ck=; rs=;",
+        "t=; s=; sq=; sw=; sn=; cs=; ck=; rs=;",
         "l=$(ls #{root} | grep -E \"^[0-9]+$\" | sort -n);",
         *process_name_of("1", proc_root: proc_root),
         pid1,
-        "if [ -n \"$sq\" ]; then sw=\"$n (PID 1)\"; sn=$n; fi;",
+        "if [ -n \"$s\" ]; then sw=\"$n (PID 1)\"; sn=$n; p=1;", *children, "sq=$k; fi;",
         "while [ -n \"$sq\" ]; do",
-        "p=${sq%% *}; sq=${sq#\"$p\"}; sq=${sq# };",
-        "for x in $l; do",
-        "grep -qE \"^PPid:[[:space:]]+$p$\" #{root}/$x/status 2>/dev/null || continue;",
+        "x=${sq%% *}; sq=${sq#\"$x\"}; sq=${sq# };",
         *([
           *process_name_of("$x", proc_root: proc_root),
-          "case \"$n\" in #{supervisors}) sq=\"${sq:+$sq }$x\"; sw=\"$sw or $n (PID $x)\"; sn=\"$sn $n\"; continue;; esac;"
+          "case \"$n\" in #{supervisors}) sw=\"$sw or $n (PID $x)\"; sn=\"$sn $n\"; p=$x;", *children, "sq=\"$k${sq:+ $sq}\"; continue;; esac;"
         ] if descend),
         "cs=\"${cs:+$cs }$x\";",
         "done;",
-        "done;",
-        "for x in $(printf \"%s\\n\" $cs | sort -n); do",
+        "for x in $cs; do",
         "case \"$(sed -n \"s/^State:[[:space:]]*//p\" #{root}/$x/status 2>/dev/null)\" in Z*) rs=\"${rs:+$rs; }PID $x exited (zombie)\"; continue;; esac;",
         "if [ -z \"$(tr -d \"\\000\" < #{root}/$x/cmdline 2>/dev/null)\" ]; then rs=\"${rs:+$rs; }PID $x has no command line\"; continue; fi;",
         *(catches(signal, pid: "$x", proc_root: proc_root, otherwise: "rs=\"${rs:+$rs; }$n (PID $x) does not catch it\"; continue;") if signal),
@@ -501,9 +507,9 @@ class Dash::Commands::App < Dash::Commands::Base
 
     # Sends `signal` to process `t` only when it catches it: #master_selection checked its
     # candidates, but `master: auto` takes a PID 1 that is not a supervisor as it is.
-    def kill_if_caught(signal)
+    def kill_if_caught(signal, proc_root: PROC_ROOT)
       [
-        *catches(signal, pid: "$t", otherwise: "echo \"$n (PID $t) does not catch #{signal}, so it is not the master of the app server\" 1>&2; exit 1;"),
+        *catches(signal, pid: "$t", proc_root: proc_root, otherwise: "echo \"$n (PID $t) does not catch #{signal}, so it is not the master of the app server\" 1>&2; exit 1;"),
         "kill -s #{signal} $t"
       ]
     end

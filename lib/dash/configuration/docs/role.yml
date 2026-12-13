@@ -142,7 +142,8 @@ servers:
     # is gone down into, never signalled), so a Rails image's `CMD ["./bin/thrust", ...]`
     # or `docker run --init` needs nothing set. `child` picks from the children of PID 1
     # (a supervisor auto does not know by name). Both skip zombies, processes with an empty
-    # command line and processes with no handler for the signal; of the rest, in PID order,
+    # command line and processes with no handler for the signal; of the rest, depth first
+    # (each supervisor's children by PID, a supervisor child's own children in its place),
     # the first that is the parent of a `process_pattern` process wins, else the first. A
     # daemon PID 1 adopted, or an exited child it never reaped, is skipped that way. When
     # none qualifies they refuse, naming each candidate and why. `pid1` signals PID 1 with

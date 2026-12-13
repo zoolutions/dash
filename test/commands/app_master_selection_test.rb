@@ -78,6 +78,41 @@ class CommandsAppMasterSelectionTest < ActiveSupport::TestCase
     assert_selects 1, { 1 => MASTER.merge(ppid: 0), 7 => { comm: "ruby", cmdline: "puma: cluster worker 0", ppid: 1 } }
   end
 
+  test "a PID 1 that is not a supervisor and catches nothing is refused by the guard, never signalled" do
+    tree = { 1 => { comm: "sh", cmdline: "/bin/sh\0-c\0bin/rails server", ppid: 0 }, 7 => MASTER.merge(ppid: 1) }
+
+    assert_refuses "sh (PID 1) does not catch TTOU, so it is not the master of the app server", tree
+  end
+
+  # docker-init (1): thrust (7), then a daemon that catches TTOU (8); thrust: the master
+  # (9), whose workers have not forked yet. 4.5.0 went 1 → 7 → 9; the walk is depth first,
+  # so thrust's children take its place ahead of PID 8.
+  test "without workers to tell them apart, the first catcher depth first wins, as 4.5.0 walked" do
+    tree = {
+      1 => docker_init, 7 => thrust.merge(ppid: 1),
+      8 => { comm: "agent", cmdline: "agent\0start", catches: %w[ TTIN TTOU ], ppid: 1 },
+      9 => MASTER.merge(ppid: 7)
+    }
+
+    assert_selects 9, tree
+  end
+
+  test "the parent of the workers wins over an earlier catcher on another level" do
+    tree = {
+      1 => docker_init, 5 => { comm: "agent", cmdline: "agent\0start", catches: %w[ TTIN TTOU ], ppid: 1 },
+      7 => thrust.merge(ppid: 1), 9 => MASTER.merge(ppid: 7),
+      12 => { comm: "ruby", cmdline: "puma: cluster worker 0: 9 [app]", ppid: 9 }
+    }
+
+    assert_selects 9, tree
+  end
+
+  test "the refusal lists the candidates in the order the walk took them" do
+    tree = { 1 => docker_init, 7 => thrust.merge(ppid: 1), 8 => SLEEPER.merge(ppid: 1), 9 => { comm: "agent", cmdline: "agent", ppid: 7 } }
+
+    assert_refuses "no child of docker-init (PID 1) or thrust (PID 7) catches TTOU: agent (PID 9) does not catch it; sleep (PID 8) does not catch it", tree
+  end
+
   test "an empty comm is named by its argv[0], and a supervisor is still descended" do
     tree = { 1 => { comm: "", cmdline: "/usr/local/bin/thrust\0./bin/rails\0server", ppid: 0 }, 4 => SLEEPER.merge(ppid: 1), 8 => MASTER.merge(ppid: 1) }
 
@@ -162,13 +197,15 @@ class CommandsAppMasterSelectionTest < ActiveSupport::TestCase
       assert_equal "#{line}\n", err
     end
 
-    # The selection and the refusal signal_master sends, through Base#shell and the same
-    # quoting SSHKit gives it, with `echo "$t"` in place of the kill.
+    # The selection, the refusal and the handler guard signal_master sends, through
+    # Base#shell and the same quoting SSHKit gives it, with `echo "$t"` in place of the kill.
     def run_selection(tree, role:)
       with_proc(tree) do |proc_root|
         app = new_command(role: role)
         descend = app.role.workers.master == "auto"
-        command = app.send(:shell, [ *app.send(:master_selection, "TTOU", descend: descend, proc_root: proc_root), *app.send(:refuse_without_master, "TTOU"), "echo \"$t\"" ])
+        *guard, kill = app.send(:kill_if_caught, "TTOU", proc_root: proc_root)
+        assert_equal "kill -s TTOU $t", kill
+        command = app.send(:shell, [ *app.send(:master_selection, "TTOU", descend: descend, proc_root: proc_root), *app.send(:refuse_without_master, "TTOU"), *guard, "echo \"$t\"" ])
         *, script = Shellwords.split(SSHKit::Command.new(*command).to_command)
         Open3.capture3("sh", "-c", script)
       end

@@ -1,6 +1,6 @@
 # dash (unreleased)
 
-Notes for the next release. The release renames this file to its version.
+Notes for the next release.
 
 ## Fixes
 
@@ -12,8 +12,10 @@ Notes for the next release. The release renames this file to its version.
   and the autoscaler's worker ladder fell back to re-booting the host. Now the
   candidates are the children of every supervisor reached from PID 1 (`master: child`:
   the children of PID 1). Zombies, processes with an empty command line and processes
-  with no handler for the signal are skipped. Of the rest, in PID order, the first
-  that is the parent of a `workers/process_pattern` process wins, else the first.
+  with no handler for the signal are skipped. Of the rest, in the order the old walk
+  met them (each supervisor's children by PID, a supervisor child's own children in
+  its place), the first that is the parent of a `workers/process_pattern` process
+  wins, else the first.
   When none qualifies, the warning names each candidate and why it was skipped.
 - `dash doctor`'s Thruster check reads the names from PID 1 down to that same
   master, so it now names the app server under Thruster too (`docker-init > thrust > puma`).

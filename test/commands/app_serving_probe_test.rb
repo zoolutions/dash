@@ -19,7 +19,7 @@ class CommandsAppServingProbeTest < ActiveSupport::TestCase
     assert_match "docker exec \"$c\" sh -c", command
     assert_match "/proc/1/comm", command
     assert_match "/proc/$x/cmdline", command
-    assert_match "case \"$n\" in thrust|thruster|tini|dumb-init|docker-init) sq=1;; *) t=1;; esac;", command
+    assert_match "case \"$n\" in thrust|thruster|tini|dumb-init|docker-init) s=1;; *) t=1; s=;; esac;", command
     assert_match "^PPid:[[:space:]]+$p$", command
     assert_match "echo \"$sn\"", command
     assert_no_match(/kill/, command)

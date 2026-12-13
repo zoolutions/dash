@@ -148,8 +148,10 @@ class Views::Docs::Pages::WorkerProcesses < DocsUI::Page
         often has other children: a daemon the boot script left behind, or a
         child that exited and was never reaped. Both skip a zombie, a process with
         an empty command line and a process with no handler for the signal. Of the
-        rest, in PID order, the first that is the parent of a `process_pattern`
-        process (the master forks the workers) gets the signal, else the first.
+        rest, depth first (each supervisor's children by PID, a supervisor child's
+        own children in its place), the first that is the parent of a
+        `process_pattern` process (the master forks the workers) gets the signal,
+        else the first.
         When none qualifies, the host's warning names each candidate and why it
         was skipped. `auto` and `child` need `sh` in the image to
         read the process tree; an image without it sets `master: pid1`, which
