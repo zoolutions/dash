@@ -187,6 +187,8 @@ class CommandsAppWorkersTest < ActiveSupport::TestCase
     assert_equal "2\n", wait_with(booted: nil, count: 2)
     assert_equal "2\n", wait_with(booted: "three 3 995\n", count: 3)
     assert_equal "2\n", wait_with(booted: "3 3\n", count: 3)
+    assert_equal "2\n", wait_with(booted: "3 3 1005\n", count: 3), "dated ahead of the host's clock"
+    assert_equal "3\n", wait_with(booted: "3 3 1001\n", count: 3), "within the clock's second"
   end
 
   private

@@ -16,6 +16,11 @@ class Dash::PumaStats
 
   COUNTS = %w[ workers_target booted_workers phase pid ]
   WORKER_FIELDS = %w[ index pid phase booted shutting_down last_checkin busy_threads max_threads backlog requests_count rss_bytes pss_bytes ]
+  WORKER_COUNTS = %w[ index pid phase busy_threads max_threads backlog requests_count rss_bytes pss_bytes ]
+  WORKER_FLAGS = %w[ booted shutting_down ]
+  # `date +%s` drops the fraction the file's `at` keeps: a file up to this far ahead of
+  # the host's clock was written in the same second. Further ahead, it is not this clock's.
+  CLOCK_SLACK = 1
 
   # A file that is not schema 1 of the stats file.
   class Error < StandardError; end
@@ -79,7 +84,8 @@ class Dash::PumaStats
     raise Error, "the dash-puma stats file is not a JSON object" unless data.is_a?(Hash)
     raise Error, "the dash-puma stats file is schema #{data["schema"].inspect}, this dash reads schema #{SCHEMA}: upgrade dash" unless data["schema"] == SCHEMA
     raise Error, "the dash-puma stats file has no workers list" unless data["workers"].is_a?(Array) && data["workers"].all?(Hash)
-    COUNTS.each { |field| raise Error, "the dash-puma stats file's #{field} is #{data[field].inspect}, not a whole number" unless data[field].nil? || data[field].is_a?(Integer) }
+    COUNTS.each { |field| count!(data[field], field) }
+    data["workers"].each_with_index { |worker, at| worker!(worker, "workers[#{at}]") }
 
     new(data, written_at: Time.iso8601(data["at"].to_s), now: now)
   rescue JSON::ParserError => e
@@ -88,16 +94,38 @@ class Dash::PumaStats
     raise Error, "the dash-puma stats file's time #{data["at"].inspect} is not ISO 8601"
   end
 
+  # Nil or a whole number of at least zero; a negative count is no count Puma can have.
+  def self.count!(value, field)
+    raise Error, "the dash-puma stats file's #{field} is #{value.inspect}, not a whole number" unless value.nil? || (value.is_a?(Integer) && value >= 0)
+  end
+
+  def self.worker!(worker, name)
+    WORKER_COUNTS.each { |field| count!(worker[field], "#{name}.#{field}") }
+    WORKER_FLAGS.each { |field| raise Error, "the dash-puma stats file's #{name}.#{field} is #{worker[field].inspect}, not true or false" unless [ true, false, nil ].include?(worker[field]) }
+    raise Error, "the dash-puma stats file's #{name}.last_checkin is #{worker["last_checkin"].inspect}, not a time" unless worker["last_checkin"].nil? || worker["last_checkin"].is_a?(String)
+  end
+  private_class_method :count!, :worker!
+
+  # `age` is never below zero: a file written within CLOCK_SLACK of the host's second is
+  # zero seconds old. One further ahead is `ahead?`, and never fresh.
   attr_reader :written_at, :age
 
   def initialize(data, written_at:, now:)
     @data = data
     @written_at = written_at
-    @age = (now - written_at.to_f).round(3) if now
+    return unless now
+
+    age = now - written_at.to_f
+    @ahead = age < -CLOCK_SLACK
+    @age = [ age, 0 ].max.round(3)
   end
 
   def fresh?
-    !age.nil? && age <= STALE_AFTER
+    !age.nil? && !ahead? && age <= STALE_AFTER
+  end
+
+  def ahead?
+    @ahead == true
   end
 
   def cluster?
@@ -143,7 +171,7 @@ class Dash::PumaStats
   end
 
   def to_h
-    { puma: puma, mode: mode, pid: pid, phase: phase, written_at: written_at.utc.iso8601(3), age: age&.round(1), fresh: fresh?,
+    { puma: puma, mode: mode, pid: pid, phase: phase, written_at: written_at.utc.iso8601(3), age: age&.round(1), ahead: ahead?, fresh: fresh?,
       workers_target: workers_target, booted_workers: booted_workers, threads: threads, shutdown_budget: shutdown_budget,
       busy_threads: busy_threads, max_threads: max_threads, backlog: backlog, utilization: utilization&.round(3),
       max_worker_pss: max_worker_pss, workers: workers }

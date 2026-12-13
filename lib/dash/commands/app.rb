@@ -236,7 +236,7 @@ class Dash::Commands::App < Dash::Commands::Base
   # then prints the count it saw last - one round trip however long the app server takes.
   #
   # Each pass reads dash-puma's one-line booted file (`<booted> <target> <unix seconds>`)
-  # first: while it is fresh against the host's clock, the count is Puma's booted workers,
+  # first: while it is fresh against the host's clock (and not dated ahead of it), the count is Puma's booted workers,
   # and the wait also needs Puma to target the count. Otherwise, absent, stale or garbled,
   # it counts the processes matching `process_pattern`, as before dash-puma.
   def wait_for_workers(container:, count:, timeout:)
@@ -245,7 +245,7 @@ class Dash::Commands::App < Dash::Commands::Base
       "while true; do",
       "f=$(#{docker(:exec, container, :cat, puma_paths.last.shellescape).join(" ")} 2>/dev/null < /dev/null | { read b t s;",
       "case \"$b:$t:$s\" in (*[!0-9:]*|:*|*::*|*:) exit 0;; esac;", # the leading ( keeps bash's $( ) parser balanced
-      "if [ \"$(( $(date +%s) - s ))\" -le #{Dash::PumaStats::STALE_AFTER} ]; then echo \"$b $t\"; fi; });",
+      "a=$(( $(date +%s) - s )); if [ \"$a\" -ge -#{Dash::PumaStats::CLOCK_SLACK} ] && [ \"$a\" -le #{Dash::PumaStats::STALE_AFTER} ]; then echo \"$b $t\"; fi; });",
       "if [ -n \"$f\" ]; then n=${f%% *}; t=${f##* };",
       "else n=$(#{docker(:top, container, "-o", "pid,args").join(" ")} | tail -n +2 | grep -cF -- #{role.workers.process_pattern.shellescape}); t=$n; fi;",
       "if [ \"$n\" -eq #{count.to_i} ] && [ \"$t\" -eq #{count.to_i} ]; then echo \"$n\"; exit 0; fi;",

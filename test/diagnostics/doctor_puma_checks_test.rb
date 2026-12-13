@@ -70,6 +70,21 @@ class DiagnosticsDoctorPumaChecksTest < DiagnosticsTestCase
       [ "web 1.1.1.1", :warn, "app-web.2-999: the dash-puma stats file is schema 2, this dash reads schema 1: upgrade dash" ] ], results
   end
 
+  test "a container without a file beside one with a fresh file warns; the checks run on the fresh one" do
+    DASH.config.role(:web).stubs(:stop_timeout).returns(60)
+    stub_puma({ "app-web-999" => file, "app-web.2-999" => nil })
+
+    assert_equal [ [ "web 1.1.1.1", :warn, "app-web.2-999: no dash-puma stats file while its siblings have one, so these checks leave it out" ],
+      [ "web 1.1.1.1", :ok, "dash-puma reports 3 of 3 workers booted in 1 container" ] ], results
+  end
+
+  test "a file dated ahead of the host's clock warns as such" do
+    DASH.config.role(:web).stubs(:stop_timeout).returns(60)
+    stub_puma({ "app-web-999" => file }, clock: CLOCK - 5)
+
+    assert_equal [ [ "web 1.1.1.1", :warn, "app-web-999: its dash-puma stats file is dated ahead of the host's clock, so its age cannot be told" ] ], results
+  end
+
   test "containers that cannot be listed warn; a host running nothing says nothing" do
     stub_puma nil
     assert_equal [ :warn ], results.map { |result| result[1] }

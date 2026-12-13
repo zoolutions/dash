@@ -68,9 +68,10 @@ class Dash::Cli::Scale::WorkersSignal
   private
     # `current` is what the signals move (Puma's target with dash-puma), `booted` what runs
     # (its booted workers): a container whose target is the count already sends nothing,
-    # but still waits for a worker that is booting.
+    # but still waits for a worker that is booting. Only a container where neither counts
+    # anything is uncountable.
     def change(sshkit, app, host, container, current, booted)
-      if current.zero?
+      if current.zero? && booted.zero?
         sshkit.warn "No process of #{container} on #{host} matches \"#{role.workers.process_pattern}\", so its workers cannot be counted"
         return false
       end

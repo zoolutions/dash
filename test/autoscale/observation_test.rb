@@ -94,6 +94,11 @@ class AutoscaleObservationTest < DiagnosticsTestCase
     assert_equal [ 4, 2 ], Dash::Autoscale::Observation.take(DASH.config.role(:web)).workers.dig("1.1.1.1", :live)
   end
 
+  test "a container whose workers could not be counted stays nil even with Puma's target" do
+    assert_nil Dash::Autoscale::Observation.settled(workers: nil, target: 3)
+    assert_equal [ 4, 2 ], [ Dash::Autoscale::Observation.settled(workers: 3, target: 4), Dash::Autoscale::Observation.settled(workers: 2, target: nil) ]
+  end
+
   test "a single-mode file gives the ladder no target, so it reads the counted workers, as the signals do" do
     configure :deploy_with_scale_workers
     Dash::Autoscale::Pool.any_instance.stubs(:members_for).returns([])

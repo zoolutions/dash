@@ -47,9 +47,11 @@ class Dash::Autoscale::Observation
   # A container's workers for the ladder to step from: Puma's own target with a fresh
   # cluster-mode dash-puma file, which is what the signals move (Dash::Cli::Scale::WorkersSignal), so a
   # step taken mid-change (a worker booting or exiting) is never applied twice; booted and
-  # target are the same once it settles. The counted workers without one.
+  # target are the same once it settles. The counted workers without one, and nil
+  # whenever those could not be counted: a stats file never vouches for a host whose
+  # containers could not be listed.
   def self.settled(replica)
-    replica[:target] || replica[:workers]
+    replica[:target] || replica[:workers] unless replica[:workers].nil?
   end
 
   # `pool` is every member of the role, whatever its state.

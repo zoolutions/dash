@@ -7,7 +7,7 @@
 # - With `workers/memory`, the largest worker PSS seen against that budget: a worker that
 #   costs more than the budget says makes the memory fit over-pack the host.
 # - A web role whose containers have no file gets a hint, never a warning: dash-puma is
-#   optional.
+#   optional. A container without one beside a container with a fresh one warns.
 #
 # A stale file (its reporter stopped) or one of another schema warns. Hosts running nothing
 # of the role say nothing.
@@ -53,7 +53,7 @@ class Dash::Diagnostics::Doctor::PumaChecks
       return [] if readings.empty?
 
       fresh = readings.filter_map { |_name, reading| reading.fresh }
-      problems = readings.filter_map { |name, reading| problem(name, reading) }.map { |detail| result(target, :warn, detail) }
+      problems = readings.filter_map { |name, reading| problem(name, reading, mixed: fresh.any?) }.map { |detail| result(target, :warn, detail) }
 
       if fresh.empty?
         problems.presence || (role.running_proxy? ? [ result(target, :ok, "no container runs dash-puma: #{INSTALL}") ] : [])
@@ -63,10 +63,20 @@ class Dash::Diagnostics::Doctor::PumaChecks
       end
     end
 
-    def problem(name, reading)
+    # An absent file is a problem only beside a fresh one: then the checks below see part of
+    # the host, and that container's image most likely lacks the gem the others run.
+    def problem(name, reading, mixed:)
       case reading.state
+      when "absent" then "#{name}: no dash-puma stats file while its siblings have one, so these checks leave it out" if mixed
       when "invalid" then "#{name}: #{reading.error}"
-      when "stale" then "#{name}: its dash-puma stats file is #{reading.stats.age ? "#{reading.stats.age.round}s old" : "of unknown age"}, so Puma's reporter is not writing it"
+      when "stale" then "#{name}: its dash-puma stats file is #{stale(reading.stats)}"
+      end
+    end
+
+    def stale(stats)
+      if stats.ahead? then "dated ahead of the host's clock, so its age cannot be told"
+      elsif stats.age then "#{stats.age.round}s old, so Puma's reporter is not writing it"
+      else "of unknown age, so Puma's reporter is not writing it"
       end
     end
 

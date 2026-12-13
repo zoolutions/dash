@@ -268,7 +268,8 @@ class Views::Docs::Pages::WorkerProcesses < DocsUI::Page
           instead. The autoscaler always waits 30 seconds, and a step that misses
           it counts as failed (the workers still arrive);
         - adds each replica's booted workers, Puma's target, busy and total
-          threads, backlog and largest worker PSS to `dash scale status`.
+          threads, backlog and largest worker PSS to `dash scale status`. A file
+          dated more than a second ahead of the host's clock is never fresh.
 
         `dash app workers [ROLE]` (and `--json`, and the MCP `puma_workers` tool)
         shows every container's file: a summary, then each worker's pid, phase,
@@ -287,10 +288,14 @@ class Views::Docs::Pages::WorkerProcesses < DocsUI::Page
           not;
         - with `workers/memory`, that no worker's PSS exceeds it, since the memory
           fit would then over-pack the host;
-        - a stale file, or one of a schema this dash does not read.
+        - a stale file, or one of a schema this dash does not read;
+        - a container without the file beside one that has it, since the checks
+          above then see only part of the host.
 
         A web role without the file gets a hint to install dash-puma. Without the
-        gem, or with a stale file, everything counts process titles as before.
+        gem, with a stale file or in single mode, scaling, `dash scale status` and
+        the autoscaler count process titles as before; `dash app workers` and
+        `dash doctor` report the file's state instead.
       MD
     end
   end

@@ -208,7 +208,12 @@ class Dash::Cli::App < Dash::Cli::Base
   desc "workers [ROLE]", "Show each app container's Puma workers from its dash-puma stats file (every role, or one)"
   option :json, type: :boolean, default: false, desc: "Print the workers per role, host and container as JSON"
   def workers(role_name = nil)
-    roles = role_name ? [ DASH.config.role(role_name) || raise(ArgumentError, "No role named #{role_name}, expected one of #{DASH.config.roles.map(&:name).join(", ")}") ] : Dash::Diagnostics::Doctor.scoped_roles
+    roles = Dash::Diagnostics::Doctor.scoped_roles
+    if role_name
+      role = DASH.config.role(role_name) || raise(ArgumentError, "No role named #{role_name}, expected one of #{DASH.config.roles.map(&:name).join(", ")}")
+      raise ArgumentError, "#{role} is outside --roles/--hosts (#{roles.map(&:name).join(", ")})" unless roles.include?(role)
+      roles = [ role ]
+    end
     diagnostic = -> { Dash::Diagnostics::PumaWorkers.new(roles: roles).to_h }
     return puts_json(&diagnostic) if options[:json]
 

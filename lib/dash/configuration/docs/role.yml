@@ -128,10 +128,11 @@ servers:
     # that does not answer or cannot be signalled.
     # An app that runs the dash-puma gem (`plugin :dash` in config/puma.rb) keeps a stats
     # file in each container (`DASH_PUMA_STATS`, default /tmp/dash-puma/stats.json): while
-    # it is fresh, dash counts Puma's booted workers from it instead of process titles,
-    # signals by Puma's own worker target, and `dash scale workers` waits for booted
-    # workers: its `--timeout` (30 seconds by default) must then cover a worker's boot.
-    # Without it, or when it is older than 30 seconds, dash counts `docker top`.
+    # it is fresh and Puma runs in cluster mode, dash counts Puma's booted workers from it
+    # instead of process titles, signals by Puma's own worker target, and `dash scale workers`
+    # waits for booted workers: its `--timeout` (30 seconds by default) must then cover a
+    # worker's boot. Without it, when it is older than 30 seconds, or when Puma runs in
+    # single mode, dash counts `docker top`.
     # `process_pattern` is how dash counts live workers in `docker top`, and `master` is the
     # process the signals go to. `auto` (the default) reads PID 1's name inside the
     # container when it signals and, while that names a supervisor (thrust, thruster, tini,

@@ -386,12 +386,14 @@ class Dash::Cli::Scale < Dash::Cli::Base
       Array(role[:members]).each { |member| print_member(member) }
     end
 
-    # What a fresh dash-puma file says of a replica: booted, busy threads, backlog, largest PSS.
+    # What a fresh dash-puma file says of a replica: booted (of Puma's target in cluster
+    # mode, which a worker change moves first), busy threads, backlog, largest PSS.
     def puma_status(replica)
       return unless replica[:booted]
 
+      target = " of Puma's target #{replica[:target]}" if replica[:target]
       pss = ", pss max #{Dash::Utils.human_bytes(replica[:pss_max])}" if replica[:pss_max]
-      " (booted #{replica[:booted]}, busy #{replica[:busy]}/#{replica[:max]}, backlog #{replica[:backlog]}#{pss})"
+      " (booted #{replica[:booted]}#{target}, busy #{replica[:busy]}/#{replica[:max]}, backlog #{replica[:backlog]}#{pss})"
     end
 
     def print_workers(workers)

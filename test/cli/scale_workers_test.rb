@@ -52,6 +52,17 @@ class CliScaleWorkersTest < CliTestCase
     end
   end
 
+  test "with dash-puma, a zero target beside booted workers is still countable and signalled up" do
+    stub_running "1.1.1.1" => [ "app-web-123" ]
+    stub_processes "1.1.1.1", { "app-web-123" => 2 }, puma: { "app-web-123" => [ 2, 0 ] }
+    stub_wait "app-web-123", reached: 2
+
+    run_command("workers", "web", "2").tap do |output|
+      assert_equal 2, signals_sent(output, "TTIN", "app-web-123"), output
+      assert_no_match "cannot be counted", output
+    end
+  end
+
   test "workers signals down once per surplus worker" do
     stub_running "1.1.1.1" => [ "app-web-123" ]
     stub_processes "1.1.1.1", { "app-web-123" => 3 }
@@ -549,7 +560,7 @@ class CliScaleWorkersTest < CliTestCase
       .returns("app-web-123\tUp 2 hours\n")
     stub_processes "1.1.1.1", { "app-web-123" => 3 }, puma: { "app-web-123" => [ 2, 3 ] }
 
-    assert_match "123                  Up 2 hours  2 workers (booted 2, busy 0/0, backlog 0)", run_command("status", "web")
+    assert_match "123                  Up 2 hours  2 workers (booted 2 of Puma's target 3, busy 0/0, backlog 0)", run_command("status", "web")
 
     replica = JSON.parse(run_command("status", "web", "--json"))["roles"].first["hosts"]["1.1.1.1"].first
     assert_equal [ 2, 2, 0, 0, 0, nil ], replica.values_at("workers", "booted", "busy", "max", "backlog", "pss_max")

@@ -90,11 +90,33 @@ class PumaStatsTest < ActiveSupport::TestCase
     assert JSON.generate(reading.stats.to_h), "a bad byte inside a string must not break --json"
   end
 
-  test "a pss or shutdown of the wrong type is left out rather than raised" do
-    stats = Dash::PumaStats.parse(JSON.generate(fixture(:cluster).merge("shutdown" => "30", "workers" => [ fixture(:cluster)["workers"].first.merge("pss_bytes" => "big") ])), now: WRITTEN_AT)
+  test "a shutdown of the wrong type is left out rather than raised" do
+    assert_nil Dash::PumaStats.parse(JSON.generate(fixture(:cluster).merge("shutdown" => "30")), now: WRITTEN_AT).shutdown_budget
+  end
 
-    assert_nil stats.shutdown_budget
-    assert_nil stats.max_worker_pss
+  test "a negative count, or a worker field of the wrong type, reads as an invalid file" do
+    worker = fixture(:cluster)["workers"].first
+    { "workers_target" => -1, "booted_workers" => -2 }.each do |field, value|
+      error = assert_raises(Dash::PumaStats::Error) { Dash::PumaStats.parse(JSON.generate(fixture(:cluster).merge(field => value)), now: WRITTEN_AT) }
+      assert_equal "the dash-puma stats file's #{field} is #{value}, not a whole number", error.message
+    end
+
+    [ { "pss_bytes" => "big" }, { "busy_threads" => -1 }, { "max_threads" => 2.5 }, { "booted" => "yes" }, { "last_checkin" => 5 } ].each do |bad|
+      assert_raises(Dash::PumaStats::Error, bad.inspect) { Dash::PumaStats.parse(JSON.generate(fixture(:cluster).merge("workers" => [ worker.merge(bad) ])), now: WRITTEN_AT) }
+    end
+
+    assert_equal "the dash-puma stats file's workers[1].pid is \"12\", not a whole number",
+      assert_raises(Dash::PumaStats::Error) { Dash::PumaStats.parse(JSON.generate(fixture(:cluster).merge("workers" => [ worker, worker.merge("pid" => "12") ])), now: WRITTEN_AT) }.message
+    assert parse(:cluster_booting, now: WRITTEN_AT).fresh?, "null pool numbers before a check-in are valid"
+  end
+
+  test "a file dated within the clock's second is zero seconds old; one further ahead is never fresh" do
+    within = parse(:cluster, now: WRITTEN_AT)
+    assert_equal [ 0, true, false ], [ within.age, within.fresh?, within.ahead? ]
+
+    ahead = parse(:cluster, now: WRITTEN_AT - 2)
+    assert_equal [ 0, false, true ], [ ahead.age, ahead.fresh?, ahead.ahead? ]
+    assert_equal [ "stale", true ], Dash::PumaStats.capture("#{WRITTEN_AT - 2}\napp-web-999\t#{compact(:cluster)}\n")["app-web-999"].then { |reading| [ reading.state, reading.stats.to_h[:ahead] ] }
   end
 
   test "capture is nil when the containers could not be listed, and empty when none run" do

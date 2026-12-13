@@ -29,7 +29,10 @@ module Dash::Cli::PumaWorkersTable
   end
 
   def summary(stats)
-    written = stats[:age] ? "written #{stats[:age]}s ago" : "the host's clock could not be read"
+    written = if stats[:ahead] then "dated ahead of the host's clock"
+    elsif stats[:age] then "written #{stats[:age]}s ago"
+    else "the host's clock could not be read"
+    end
     written = "stale: #{written}" unless stats[:fresh]
 
     "puma #{stats[:puma]} #{stats[:mode]}, phase #{stats[:phase]}: #{stats[:booted_workers]} of #{stats[:workers_target]} " \

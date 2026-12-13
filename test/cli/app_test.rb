@@ -1283,6 +1283,7 @@ class CliAppTest < CliTestCase
 
     assert_match "3 of 3 workers booted (stale: written 99.8s ago)", run_command("workers", "web")
     assert_raises(ArgumentError) { run_command("workers", "nope") }
+    assert_match "workers is outside --roles/--hosts (web)", assert_raises(ArgumentError) { run_command("workers", "workers", "-r", "web", host: nil) }.message
   end
 
   private
