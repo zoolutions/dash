@@ -114,6 +114,10 @@ class MainTest < IntegrationTest
     assert_equal 3, live_workers(:vm3, container)
     assert_container_running host: :vm3, name: container
 
+    # The stand-in writes dash-puma's files: dash reads them over docker exec, against vm3's clock.
+    puma = JSON.parse(kamal(:app, :workers, :workers, "--json", "-d", "workers", capture: true))["roles"].first["hosts"].first["containers"].first
+    assert_equal [ container, "fresh", 3 ], [ puma["name"], puma["state"], puma.dig("stats", "booted_workers") ]
+
     kamal :scale, :workers, :workers, "1", "-d", "workers"
     assert_equal 1, live_workers(:vm3, container)
 

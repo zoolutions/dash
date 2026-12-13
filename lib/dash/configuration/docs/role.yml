@@ -126,6 +126,11 @@ servers:
     # running containers keep their count until then. `signals: false` re-boots each host's
     # containers at the running version instead, one host at a time; so does a container
     # that does not answer or cannot be signalled.
+    # An app that runs the dash-puma gem (`plugin :dash` in config/puma.rb) keeps a stats
+    # file in each container (`DASH_PUMA_STATS`, default /tmp/dash-puma/stats.json): while
+    # it is fresh, dash counts Puma's booted workers from it instead of process titles,
+    # signals by Puma's own worker target, and `dash scale workers` waits for booted
+    # workers. Without it, or when it is older than 30 seconds, dash counts `docker top`.
     # `process_pattern` is how dash counts live workers in `docker top`, and `master` is the
     # process the signals go to. `auto` (the default) reads PID 1's name inside the
     # container when it signals and, while that names a supervisor (thrust, thruster, tini,
@@ -323,7 +328,8 @@ servers:
       #   dash-proxy takes the queue time from the app's `Server-Timing: queue;dur=<ms>`
       #   response header when the app sends one, and stamps every request with
       #   `X-Dash-Request-Start: t=<unix ms>` from the app host's own clock to compute it
-      #   from. In a Rails app:
+      #   from. The dash-puma gem sends that header (`gem "dash-puma"`, then `plugin :dash`
+      #   in config/puma.rb), or write the middleware yourself. In a Rails app:
       #
       #     # config/initializers/queue_time.rb
       #     class QueueTime

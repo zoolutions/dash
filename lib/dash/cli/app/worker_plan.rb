@@ -50,17 +50,17 @@ class Dash::Cli::App::WorkerPlan
     output = sshkit.capture_with_info(*(puma ? app.with_puma_stats(app.worker_snapshot) : app.worker_snapshot), raise_on_non_zero_exit: false)
     output, readings = Dash::Commands::App.split_puma_stats(output)
 
-    parse_snapshot(role, Dash::Commands::App.split_states(output)).with(puma: Dash::PumaStats.capture(readings).to_h)
+    parse_snapshot(role, Dash::Commands::App.split_states(output), puma: Dash::PumaStats.capture(readings).to_h)
   end
 
   # The same out of the segments of a capture that ends in a #worker_snapshot.
-  def self.parse_snapshot(role, segments)
+  def self.parse_snapshot(role, segments, puma: {})
     record, processes, *stats = segments
 
     Snapshot.new \
       recorded: Integer(record.to_s.strip, 10, exception: false)&.then { |count| count if count.positive? },
       counts: Dash::Commands::App.worker_counts(processes.to_s, pattern: role.workers.process_pattern),
-      stats: Dash::HostStats.parse(stats.join("\n#{Dash::Commands::App::BOOT_STATE_SEPARATOR}\n"))
+      stats: Dash::HostStats.parse(stats.join("\n#{Dash::Commands::App::BOOT_STATE_SEPARATOR}\n")), puma: puma
   end
 
   # A container's workers as Puma has them booted, when its dash-puma file is fresh and in
