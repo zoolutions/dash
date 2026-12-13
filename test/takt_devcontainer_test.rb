@@ -37,7 +37,7 @@ class TaktDevcontainerTest < ActiveSupport::TestCase
     assert_match(/^ENV LANG=C\.UTF-8$/, dockerfile)
   end
 
-  test "gems live in a volume, so a Gemfile.lock bump never rebuilds the image" do
+  test "gems live in a volume, so they outlive each job" do
     assert_match(%r{^VOLUME \["/usr/local/bundle"\]$}, dockerfile)
   end
 
@@ -87,5 +87,14 @@ class TaktDevcontainerTest < ActiveSupport::TestCase
     assert_includes jobs.dig("unit", "run"), "grep_v(/integration/)"
     assert_includes jobs.dig("test", "run"), "${TEST:?"
     assert_equal [ "15m" ], jobs.values.map { |job| job.fetch("timeout") }.uniq
+  end
+
+  # A job starts in the caller's subdirectory of the shipped checkout. From
+  # docs/, the unit job's relative Dir glob matched nothing and passed having
+  # run no test.
+  test "every job starts from the repository root" do
+    takt.fetch("jobs").each do |name, job|
+      assert_match(/\Acd "\$\(git rev-parse --show-toplevel\)(\/docs)?" && /, job.fetch("run"), "#{name} must cd from the repository root first")
+    end
   end
 end

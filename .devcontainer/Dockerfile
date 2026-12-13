@@ -1,9 +1,9 @@
 # The test image Takt runs this gem's Linux jobs in, on any machine of the
 # fleet (takt.yml, https://takt.now/images/). Tools only: the checkout is
-# mounted at run time, and gems install into the /usr/local/bundle volume on
-# the first job (takt.yml prepare), so a Gemfile.lock bump never rebuilds this
-# image. Never the production image: that is the root Dockerfile, which this
-# file must not borrow from or change.
+# mounted at run time, and gems install into the /usr/local/bundle volume
+# (takt.yml prepare), not the image, so they outlive each job. Never the
+# production image: that is the root Dockerfile, which this file must not
+# borrow from or change.
 #
 # test/takt_devcontainer_test.rb pins it: the Ruby the production image runs,
 # tzdata (ActiveSupport::TimeZone), a Docker CLI, UTF-8, and no architecture

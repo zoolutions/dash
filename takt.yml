@@ -13,23 +13,25 @@ local:
   - docker
   - bin/test
 
-# Every job stops at 15 minutes.
+# A job starts in the caller's subdirectory, so each one cds to the root
+# first. Every job stops at 15 minutes.
 jobs:
   # The unit suite (everything but test/integration); no Docker needed.
   unit:
-    run: bundle exec ruby -Itest -e 'Dir["test/**/*_test.rb"].grep_v(/integration/).each { |f| require File.expand_path(f) }'
+    run: cd "$(git rev-parse --show-toplevel)" && bundle exec ruby -Itest -e 'Dir["test/**/*_test.rb"].grep_v(/integration/).each { |f| require File.expand_path(f) }'
     timeout: 15m
 
   # takt run --env TEST="test/commander_test.rb test/cli/main_test.rb" test
+  # (paths from the repository root)
   test:
-    run: 'bundle exec ruby -Itest -e "ARGV.each { |f| require File.expand_path(f) }" ${TEST:?set TEST to the test files, e.g. takt run --env TEST=test/commander_test.rb test}'
+    run: 'cd "$(git rev-parse --show-toplevel)" && bundle exec ruby -Itest -e "ARGV.each { |f| require File.expand_path(f) }" ${TEST:?set TEST to the test files, e.g. takt run --env TEST=test/commander_test.rb test}'
     timeout: 15m
 
   # The docs site's specs (docs/spec), in its own bundle.
   docs:
-    run: cd docs && bundle exec rspec
+    run: cd "$(git rev-parse --show-toplevel)/docs" && bundle exec rspec
     timeout: 15m
 
   lint:
-    run: bundle exec rubocop --parallel
+    run: cd "$(git rev-parse --show-toplevel)" && bundle exec rubocop --parallel
     timeout: 15m
