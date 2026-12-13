@@ -250,6 +250,15 @@ class ConfigurationProxyRunFlagsTest < ActiveSupport::TestCase
     assert proxy_config("buffering" => { "disk_limit" => "0" })
   end
 
+  # 1.5 with its unit forgotten would cap every spill file together at one byte.
+  test "a disk_limit that is a fraction of a byte with no unit is a config error" do
+    assert_equal "proxy/run/buffering: disk_limit '1.5' is not a whole number of bytes - add a unit, such as 1.5G",
+      proxy_error("buffering" => { "disk_limit" => 1.5 })
+    assert_equal "proxy/run/buffering: disk_limit '1.5' is not a whole number of bytes - add a unit, such as 1.5G",
+      proxy_error("buffering" => { "disk_limit" => "1.5" })
+    assert proxy_config("buffering" => { "disk_limit" => "1.5G" })
+  end
+
   test "a relative buffering dir is a config error" do
     assert_equal "proxy/run/buffering: dir 'spool' must be an absolute path inside the proxy container",
       proxy_error("buffering" => { "dir" => "spool" })

@@ -99,7 +99,7 @@ class DiagnosticsDoctorThrusterChecksTest < DiagnosticsTestCase
   test "a PID 1 whose name cannot be read says so, and the port is still checked" do
     web.proxy.stubs(:app_port).returns(3000)
     stub_probe "app-web-999\t\n"
-    assert_equal [ [ "web 1.1.1.1", :ok, "could not read PID 1's name in app-web-999 (the image may lack sh), so Thruster was not looked for" ] ], results
+    assert_equal [ [ "web 1.1.1.1", :ok, "could not read PID 1's name in app-web-999 (it may be restarting, or the image may lack sh), so Thruster was not looked for" ] ], results
 
     stub_probe "app-web-999\t\nHTTP_PORT=80\n"
     assert_equal [ :warn ], results.map { |result| result[1] }

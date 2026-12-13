@@ -101,7 +101,7 @@ class Dash::Diagnostics::Doctor::ThrusterChecks
       if thruster
         "Thruster (#{processes.join(" > ")} in #{container}) listens on app_port #{role.proxy.app_port}"
       elsif processes.empty?
-        "could not read PID 1's name in #{container} (the image may lack sh), so Thruster was not looked for"
+        "could not read PID 1's name in #{container} (it may be restarting, or the image may lack sh), so Thruster was not looked for"
       else
         "PID 1 of #{container} is #{processes.join(" > ")}: no Thruster in front of it"
       end
