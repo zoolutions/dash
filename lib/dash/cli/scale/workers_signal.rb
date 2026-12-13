@@ -93,10 +93,11 @@ class Dash::Cli::Scale::WorkersSignal
       end
     end
 
-    # What the wait saw short of the count: Puma at the count with workers still booting,
-    # Puma's target elsewhere, or (without dash-puma) the workers counted.
+    # What the wait saw short of the count: Puma at the count with workers still booting or
+    # exiting, Puma's target elsewhere, or (without dash-puma) the workers counted.
     def short_of(reached, target)
-      if target == count then "has #{reached} of #{count} workers booted"
+      if target == count && reached.to_i > count then "still has #{reached} workers while Puma targets #{count}"
+      elsif target == count then "has #{reached} of #{count} workers booted"
       elsif target != reached then "has #{reached} workers booted and Puma targets #{target}"
       else "runs #{reached || "an unknown number of"} workers"
       end

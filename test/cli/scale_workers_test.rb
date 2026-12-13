@@ -432,6 +432,18 @@ class CliScaleWorkersTest < CliTestCase
     end
   end
 
+  test "with dash-puma, a TTOU Puma took whose worker is still exiting says so" do
+    stub_running "1.1.1.1" => [ "app-web-123" ]
+    stub_processes "1.1.1.1", { "app-web-123" => 4 }, puma: { "app-web-123" => [ 4, 4 ] }
+    stub_wait "app-web-123", reached: 4, target: 3
+    stub_web_boot_state
+
+    run_command("workers", "web", "3").tap do |output|
+      assert_match "app-web-123 on 1.1.1.1 still has 4 workers while Puma targets 3 30s after 1 TTOU\n", output
+      assert_no_match "set workers/master", output
+    end
+  end
+
   test "a child master that ignores the signal gets no hint" do
     Dash::Configuration::Role::Workers.any_instance.stubs(:master).returns("child")
     stub_running "1.1.1.1" => [ "app-web-123" ]
