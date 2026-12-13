@@ -10,6 +10,7 @@ class TaktDevcontainerTest < ActiveSupport::TestCase
   include SSHKit::DSL
 
   ROOT = File.expand_path("..", __dir__)
+  ROOT_CD = 'root=$(git rev-parse --show-toplevel) && cd "$root"'
 
   def read(path) = File.read(File.join(ROOT, path))
   def dockerfile = read(".devcontainer/Dockerfile")
@@ -57,7 +58,7 @@ class TaktDevcontainerTest < ActiveSupport::TestCase
   test "prepare installs the gem's bundle and the docs/ bundle from the repository root" do
     prepare = takt.fetch("prepare")
 
-    assert_includes prepare, 'cd "$(git rev-parse --show-toplevel)"'
+    assert prepare.start_with?("#{ROOT_CD} && ")
     assert_includes prepare, "BUNDLE_GEMFILE=docs/Gemfile bundle install"
   end
 
@@ -94,7 +95,15 @@ class TaktDevcontainerTest < ActiveSupport::TestCase
   # run no test.
   test "every job starts from the repository root" do
     takt.fetch("jobs").each do |name, job|
-      assert_match(/\Acd "\$\(git rev-parse --show-toplevel\)(\/docs)?" && /, job.fetch("run"), "#{name} must cd from the repository root first")
+      assert_match(/\A#{Regexp.escape(ROOT_CD.delete_suffix('"'))}(\/docs)?" && /, job.fetch("run"), "#{name} must cd from the repository root first")
+    end
+  end
+
+  # cd "$(git rev-parse …)" is cd "" when git fails, which succeeds and stays
+  # put; the job would pass in the wrong directory again.
+  test "the root cd fails outside a git checkout instead of staying put" do
+    Dir.mktmpdir do |dir|
+      assert_not system("sh", "-c", "#{ROOT_CD} && true", chdir: dir, err: File::NULL)
     end
   end
 end
