@@ -179,7 +179,7 @@ class CommandsAppWorkersTest < ActiveSupport::TestCase
 
   test "wait_for_workers counts booted workers, not process titles, while the file is fresh" do
     assert_equal "2\n", wait_with(booted: "2 3 995\n", count: 3), "a booting worker is a process, not a booted worker"
-    assert_equal "3\n", wait_with(booted: "3 4 995\n", count: 3), "booted, but Puma still targets another"
+    assert_equal "4\n", wait_with(booted: "3 4 995\n", count: 3), "booted, but Puma still targets another: not reached"
   end
 
   test "wait_for_workers counts process titles when the booted file is stale, absent or garbled" do
