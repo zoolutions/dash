@@ -139,6 +139,8 @@ proxy:
     content_types:
       - text/html
     min_length: 1024
+    jitter: 64
+    disable_on_auth: true
   cache:
     enabled: true
     max_ttl: 300
@@ -201,3 +203,6 @@ proxy:
       store: redis://cache.example.com:6379/0
       store_timeout: 2
       memory_size: 134_217_728
+    buffering:
+      dir: /home/dash-proxy/spool
+      disk_limit: 2G

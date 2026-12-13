@@ -6,8 +6,6 @@
 # A count `dash scale workers` sets is recorded on the host, and the next deploy boots with
 # it (Dash::Cli::App::WorkerPlan); without one, each deploy sizes the host afresh.
 class Dash::Configuration::Role::Workers
-  UNITS = { "" => 1, "K" => 1024, "M" => 1024**2, "G" => 1024**3, "T" => 1024**4 }
-  SIZE = /\A(\d+(?:\.\d+)?)\s*([KMGT]?)B?\z/i
   ENV_NAME = /\A[A-Za-z_][A-Za-z0-9_]*\z/
   MASTERS = %w[ pid1 child auto ]
 
@@ -148,10 +146,7 @@ class Dash::Configuration::Role::Workers
       return unless @config.key?(key)
 
       value = @config[key]
-      return value if value.is_a?(Integer) && value >= 0
-
-      match = SIZE.match(value.to_s.strip) || error(key, "#{value} is not a size")
-      (match[1].to_f * UNITS.fetch(match[2].upcase)).to_i
+      Dash::Utils.size_in_bytes(value) || error(key, "#{value} is not a size")
     end
 
     # "15%", or a number of percent.

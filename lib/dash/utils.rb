@@ -141,6 +141,18 @@ module Dash::Utils
     end
   end
 
+  SIZE_UNITS = { "" => 1, "K" => 1024, "M" => 1024**2, "G" => 1024**3, "T" => 1024**4 }.freeze
+  SIZE = /\A(\d+(?:\.\d+)?)\s*([KMGT]?)B?\z/i
+
+  # A size deploy.yml spells for memory or disk: a whole number of bytes, or "900M", "2G",
+  # "1.5GB" in binary units. nil when it is neither, a negative number included.
+  def size_in_bytes(value)
+    return value if value.is_a?(Integer) && value >= 0
+
+    match = SIZE.match(value.to_s.strip) or return
+    (match[1].to_f * SIZE_UNITS.fetch(match[2].upcase)).to_i
+  end
+
   # buildx reports decimal units, so dash does too — an operator comparing a report row
   # with what buildx printed should see the same number.
   def human_bytes(bytes)

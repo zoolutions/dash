@@ -1,5 +1,5 @@
 class Dash::Configuration::Proxy::Run
-  MINIMUM_VERSION = "v1.1.0.6"
+  MINIMUM_VERSION = "v1.1.0.7"
   DEFAULT_HTTP_PORT = 80
   DEFAULT_HTTPS_PORT = 443
   DEFAULT_LOG_MAX_SIZE = "10m"
@@ -190,7 +190,7 @@ class Dash::Configuration::Proxy::Run
     # target demotes to 503 and self-heals rather than serving 502s forever.
     # Available from MINIMUM_VERSION, so it is always safe to pass.
     { debug: debug? || nil, "metrics-port": metrics_port, "recheck-targets-on-restore": true, "docker-socket": docker_socket }
-      .compact.merge(cache_options).merge(server_options)
+      .compact.merge(cache_options).merge(buffering_options).merge(server_options)
   end
 
   # Anything dash-proxy accepts that has no key of its own yet. Values are
@@ -346,6 +346,19 @@ class Dash::Configuration::Proxy::Run
       {
         "cache-store-timeout": seconds_duration(cache["store_timeout"]),
         "cache-memory-size": cache["memory_size"]
+      }.compact
+    end
+
+    # Where request and response bodies past proxy/buffering/memory spill, and how many
+    # bytes those spill files may hold together. Proxy-wide, like the cache store: one
+    # spool serves every service. dash-proxy takes the limit as a plain byte count and
+    # refuses "2G", so the size is parsed here.
+    def buffering_options
+      buffering = run_config["buffering"] || {}
+
+      {
+        "buffer-dir": buffering["dir"].presence,
+        "buffer-disk-limit": buffering.key?("disk_limit") ? Dash::Utils.size_in_bytes(buffering["disk_limit"]) : nil
       }.compact
     end
 

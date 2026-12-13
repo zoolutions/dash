@@ -73,6 +73,10 @@ class Dash::Configuration::Validator::Proxy < Dash::Configuration::Validator
           validate_cache_store! run_config["cache"]
         end
 
+        if run_config["buffering"].is_a?(Hash)
+          validate_run_buffering! run_config["buffering"]
+        end
+
         validate_run_server_options! run_config
       end
     end
@@ -583,10 +587,31 @@ class Dash::Configuration::Validator::Proxy < Dash::Configuration::Validator
       false
     end
 
+    # dash-proxy refuses a negative limit and a directory it cannot create only when the
+    # proxy boots, which takes the proxy down rather than failing the deploy.
+    def validate_run_buffering!(buffering)
+      with_context("run/buffering") do
+        if buffering.key?("disk_limit") && Dash::Utils.size_in_bytes(buffering["disk_limit"]).nil?
+          error "disk_limit '#{buffering["disk_limit"]}' is not a size such as 2G or 512M"
+        end
+
+        if (dir = buffering["dir"]).present? && !dir.to_s.start_with?("/")
+          error "dir '#{dir}' must be an absolute path inside the proxy container"
+        end
+      end
+    end
+
+    # dash-proxy's MaxCompressionJitter.
+    MAX_COMPRESSION_JITTER = 256
+
     # Mirrors CompressionOptions.Validate, which rejects each of these after the
     # deploy has already reached the host.
     def validate_compress!(compress)
       with_context("compress") do
+        # `compress` may be a boolean, so the generic walk stops at its type: the
+        # block's own keys and their types are checked against the example here.
+        validate_against_example! compress, example["compress"]
+
         # An explicit false is a deliberate off switch - the tuned settings may
         # stay for when it is flipped back on. (Distinct from an absent enabled
         # with orphaned tuning, which is a block that never did anything.)
@@ -614,6 +639,11 @@ class Dash::Configuration::Validator::Proxy < Dash::Configuration::Validator
 
         if compress["min_length"].to_i.negative?
           error "min_length cannot be negative"
+        end
+
+        # The example's type check has already refused a non-integer.
+        if (jitter = compress["jitter"]).is_a?(Integer) && !jitter.between?(0, MAX_COMPRESSION_JITTER)
+          error "jitter must be from 0 to #{MAX_COMPRESSION_JITTER}"
         end
 
         Array(compress["content_types"]).each do |content_type|

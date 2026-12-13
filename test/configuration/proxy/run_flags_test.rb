@@ -219,6 +219,47 @@ class ConfigurationProxyRunFlagsTest < ActiveSupport::TestCase
     assert_match "http3 is on with", stderred { proxy_config("flags" => { "http3" => true }, "https_port" => 8443) }
   end
 
+  # Where buffered bodies spill past buffering/memory, and how much they may hold
+  # together. dash-proxy takes the limit in bytes and refuses "2G", so dash parses it.
+  test "run buffering dir and disk_limit become flags, the limit in bytes" do
+    command = run_config("buffering" => { "dir" => "/home/dash-proxy/spool", "disk_limit" => "2G" }).run_command
+
+    assert_match "--buffer-dir \"/home/dash-proxy/spool\"", command
+    assert_match "--buffer-disk-limit \"#{2 * 1024**3}\"", command
+  end
+
+  test "a disk_limit in bytes or with other units is parsed the way workers/memory is" do
+    assert_equal 1_000_000, run_config("buffering" => { "disk_limit" => 1_000_000 }).run_command_options[:"buffer-disk-limit"]
+    assert_equal 512 * 1024**2, run_config("buffering" => { "disk_limit" => "512M" }).run_command_options[:"buffer-disk-limit"]
+    assert_equal 0, run_config("buffering" => { "disk_limit" => 0 }).run_command_options[:"buffer-disk-limit"]
+  end
+
+  test "no run buffering leaves the run command unchanged" do
+    assert_equal "dash-proxy run --recheck-targets-on-restore", run_config("buffering" => {}).run_command
+  end
+
+  test "a disk_limit that is not a size is a config error" do
+    assert_equal "proxy/run/buffering: disk_limit 'lots' is not a size such as 2G or 512M", proxy_error("buffering" => { "disk_limit" => "lots" })
+    assert_equal "proxy/run/buffering: disk_limit '-1' is not a size such as 2G or 512M", proxy_error("buffering" => { "disk_limit" => -1 })
+  end
+
+  test "a relative buffering dir is a config error" do
+    assert_equal "proxy/run/buffering: dir 'spool' must be an absolute path inside the proxy container",
+      proxy_error("buffering" => { "dir" => "spool" })
+  end
+
+  test "buffering dir and disk_limit move the config digest" do
+    plain = run_config({}).config_digest
+
+    assert_not_equal plain, run_config("buffering" => { "dir" => "/home/dash-proxy/spool" }).config_digest
+    assert_not_equal plain, run_config("buffering" => { "disk_limit" => "1G" }).config_digest
+  end
+
+  test "a buffering flag passed through flags too is rejected" do
+    assert_match "buffer-dir is already set by a named key",
+      proxy_error("buffering" => { "dir" => "/home/dash-proxy/spool" }, "flags" => { "buffer-dir" => "/tmp" })
+  end
+
   private
     def run_config(run)
       Dash::Configuration::Proxy::Run.new Dash::Configuration.new(@deploy), run_config: run
