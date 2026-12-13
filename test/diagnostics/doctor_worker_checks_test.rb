@@ -71,6 +71,16 @@ class DiagnosticsDoctorWorkerChecksTest < DiagnosticsTestCase
     Dash::Diagnostics::Doctor.new(registry: false).run
   end
 
+  test "a role whose pool cannot be read warns, and the other roles are still checked" do
+    jobs = DASH.config.role(:jobs)
+    jobs.stubs(:hosts).raises(Dash::Autoscale::ProviderError, "provider down")
+    Dash::Diagnostics::Doctor.stubs(:scoped_roles).returns([ jobs, DASH.config.role(:web) ])
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info).returns("")
+
+    assert_equal [ "jobs", :warn, "could not list the hosts of jobs (provider down), so their workers were not counted" ], results.first
+    assert_equal [ "web 1.1.1.1" ], results.drop(1).map(&:first)
+  end
+
   private
     def results
       Dash::Diagnostics::Doctor::WorkerChecks.new.run.map { |result| [ result.target, result.status, result.detail ] }

@@ -121,7 +121,7 @@ class CommandsAppWorkersTest < ActiveSupport::TestCase
     assert_not_includes command.delete_prefix("docker exec app-web-123 sh -c '").delete_suffix("'"), "'", "a quote would be rewritten by Base#shell"
   end
 
-  test "wait_for_workers waits on the host until the count matches, then prints it" do
+  test "wait_for_workers waits on the host until the count matches, then prints the workers and the target" do
     command = new_command.wait_for_workers(container: "app-web-123", count: 3, timeout: 30).join(" ")
 
     assert command.start_with?("sh -c '"), command
@@ -131,7 +131,105 @@ class CommandsAppWorkersTest < ActiveSupport::TestCase
     assert_match "-ge 30 ]", command
   end
 
+  test "puma_stats prints the host's clock, then each running container's dash-puma stats file, in one shell command" do
+    command = new_command.puma_stats.join(" ")
+
+    assert command.start_with?("sh -c 'date +%s; { docker ps --filter label=service=app --filter label=destination= --filter label=role=web --filter status=running --filter status=restarting --format \"{{.Names}}\" || echo --unreadable-- ; } | "), command
+    assert_match "docker exec \"$name\" cat /tmp/dash-puma/stats.json 2>/dev/null < /dev/null", command
+    assert_shell new_command.puma_stats
+  end
+
+  test "puma_stats reads the file DASH_PUMA_STATS names in the role's env" do
+    @config[:servers]["web"]["env"] = { "clear" => { "DASH_PUMA_STATS" => "/var/run/my app/stats.json" } }
+
+    assert_match "cat /var/run/my\\ app/stats.json 2>/dev/null", new_command.puma_stats.join(" ")
+  end
+
+  test "puma_stats answers a line per container, empty where the container has no file" do
+    output = run_with_fake_docker(new_command.puma_stats, files: { "app-web-999" => "{\"schema\":1}\n" }, containers: [ "app-web-999", "app-web.2-999" ])
+
+    assert_equal "1000\napp-web-999\t{\"schema\":1}\napp-web.2-999\t\n", output
+  end
+
+  test "puma_stats says when docker cannot list the containers" do
+    assert_equal "1000\n--unreadable--\n", run_with_fake_docker(new_command.puma_stats, containers: nil)
+  end
+
+  test "split_puma_stats parts a capture at the marker, and replaces bytes that are not UTF-8" do
+    before, after = Dash::Commands::App.split_puma_stats("a\n#{Dash::Commands::App::PUMA_STATS_MARKER}\n1000\nc\t\xff\n".b)
+
+    assert_equal [ "a\n", "1000\nc\t\uFFFD\n" ], [ before, after ]
+    assert_equal [ "no marker", "" ], Dash::Commands::App.split_puma_stats("no marker")
+  end
+
+  test "wait_for_workers reads dash-puma's booted file next to DASH_PUMA_STATS, or DASH_PUMA_BOOTED" do
+    assert_match "docker exec app-web-123 cat /tmp/dash-puma/booted 2>/dev/null < /dev/null", new_command.wait_for_workers(container: "app-web-123", count: 3, timeout: 30).join(" ")
+
+    @config[:servers]["web"]["env"] = { "clear" => { "DASH_PUMA_STATS" => "/run/app/stats.json" } }
+    assert_match "cat /run/app/booted 2>", new_command.wait_for_workers(container: "app-web-123", count: 3, timeout: 30).join(" ")
+
+    @config[:servers]["web"]["env"] = { "clear" => { "DASH_PUMA_BOOTED" => "/run/booted" } }
+    assert_match "cat /run/booted 2>", new_command.wait_for_workers(container: "app-web-123", count: 3, timeout: 30).join(" ")
+    assert_shell new_command.wait_for_workers(container: "app-web-123", count: 3, timeout: 30)
+  end
+
+  test "wait_for_workers stops once a fresh booted file shows the count booted and targeted" do
+    assert_equal "3 3\n", wait_with(booted: "3 3 995\n", count: 3)
+  end
+
+  test "wait_for_workers counts booted workers, not process titles, while the file is fresh" do
+    assert_equal "2 3\n", wait_with(booted: "2 3 995\n", count: 3), "a booting worker is a process, not a booted worker"
+    assert_equal "3 4\n", wait_with(booted: "3 4 995\n", count: 3), "booted, but Puma still targets another"
+  end
+
+  test "wait_for_workers counts process titles when the booted file is stale, absent or garbled" do
+    assert_equal "2 2\n", wait_with(booted: "3 3 969\n", count: 3)
+    assert_equal "2 2\n", wait_with(booted: nil, count: 2)
+    assert_equal "2 2\n", wait_with(booted: "three 3 995\n", count: 3)
+    assert_equal "2 2\n", wait_with(booted: "3 3\n", count: 3)
+    assert_equal "2 2\n", wait_with(booted: "3 3 1005\n", count: 3), "dated ahead of the host's clock"
+    assert_equal "3 3\n", wait_with(booted: "3 3 1001\n", count: 3), "within the clock's second"
+  end
+
   private
+    def assert_shell(command)
+      *env, shell, flag, script = Shellwords.split(SSHKit::Command.new(*command).to_command)
+      assert_equal [ "sh", "-c" ], [ shell, flag ]
+      assert_includes [ [], [ "/usr/bin/env" ] ], env
+      assert system("sh", "-n", "-c", script), "not valid sh: #{script}"
+    end
+
+    def wait_with(booted:, count:)
+      run_with_fake_docker new_command.wait_for_workers(container: "app-web-999", count: count, timeout: 0),
+        files: { "app-web-999" => booted }.compact, containers: [ "app-web-999" ]
+    end
+
+    # Runs a host command with `docker` and `date` faked on PATH: the clock reads 1000;
+    # `docker exec <c> cat <path>` prints `files[c]` or fails; `docker top` lists a master
+    # and two cluster workers; `docker ps` lists `containers`, or fails when nil.
+    def run_with_fake_docker(command, files: {}, containers: [])
+      Dir.mktmpdir do |dir|
+        files.each { |container, content| File.write(File.join(dir, "file-#{container}"), content) }
+        File.write(File.join(dir, "containers"), containers.map { |name| "#{name}\n" }.join) if containers
+        fake File.join(dir, "date"), "echo 1000"
+        fake File.join(dir, "docker"), <<~SH
+          case "$1" in
+            ps) cat "#{dir}/containers" 2>/dev/null || exit 1 ;;
+            exec) cat "#{dir}/file-$2" 2>/dev/null || exit 1 ;;
+            top) printf 'PID COMMAND\\n1 puma 8.2.0\\n2 puma: cluster worker 0\\n3 puma: cluster worker 1\\n' ;;
+          esac
+        SH
+
+        *, script = Shellwords.split(SSHKit::Command.new(*command).to_command)
+        IO.popen({ "PATH" => "#{dir}:#{ENV["PATH"]}" }, [ "sh", "-c", script ], &:read)
+      end
+    end
+
+    def fake(path, body)
+      File.write(path, "#!/bin/sh\n#{body}")
+      File.chmod(0o755, path)
+    end
+
     def new_command(role: "web", host: "1.1.1.1")
       config = Dash::Configuration.new(@config, version: "999")
       Dash::Commands::App.new(config, role: config.role(role), host: host)

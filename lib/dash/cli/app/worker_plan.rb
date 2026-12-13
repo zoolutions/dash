@@ -23,23 +23,63 @@ class Dash::Cli::App::WorkerPlan
     new(role, host, replicas: replicas, new_replicas: new_replicas, recorded: snapshot.recorded, stats: snapshot.stats)
   end
 
-  Snapshot = Data.define(:recorded, :counts, :stats)
+  # `counts` are the processes matching `process_pattern` per container (nil when the
+  # containers could not be listed); `puma` the dash-puma readings per container, {} when
+  # they were not asked for.
+  Snapshot = Data.define(:recorded, :counts, :stats, :puma) do
+    def initialize(recorded:, counts:, stats:, puma: {})
+      super
+    end
+
+    # The workers a container runs: the booted ones of a fresh cluster-mode dash-puma file,
+    # else the processes counted. Nil when the containers could not be listed.
+    def live(container)
+      Dash::Cli::App::WorkerPlan.live_workers(counts, puma, container)
+    end
+
+    # What a signal changes: Puma's own target from a fresh cluster-mode file, else the
+    # processes counted.
+    def signalled(container)
+      Dash::Cli::App::WorkerPlan.signalled_workers(counts, puma, container)
+    end
+  end
 
   # The recorded count, { container name => live workers } and the host stats, from one
-  # Commands::App#worker_snapshot.
-  def self.snapshot(sshkit, role, host)
-    output = sshkit.capture_with_info(*DASH.app(role: role, host: host).worker_snapshot, raise_on_non_zero_exit: false)
-    parse_snapshot(role, Dash::Commands::App.split_states(output))
+  # Commands::App#worker_snapshot; with `puma`, each container's dash-puma reading too.
+  def self.snapshot(sshkit, role, host, puma: false)
+    app = DASH.app(role: role, host: host)
+    output = sshkit.capture_with_info(*(puma ? app.with_puma_stats(app.worker_snapshot) : app.worker_snapshot), raise_on_non_zero_exit: false)
+    output, readings = Dash::Commands::App.split_puma_stats(output)
+
+    parse_snapshot(role, Dash::Commands::App.split_states(output), puma: Dash::PumaStats.capture(readings).to_h)
   end
 
   # The same out of the segments of a capture that ends in a #worker_snapshot.
-  def self.parse_snapshot(role, segments)
+  def self.parse_snapshot(role, segments, puma: {})
     record, processes, *stats = segments
 
     Snapshot.new \
       recorded: Integer(record.to_s.strip, 10, exception: false)&.then { |count| count if count.positive? },
       counts: Dash::Commands::App.worker_counts(processes.to_s, pattern: role.workers.process_pattern),
-      stats: Dash::HostStats.parse(stats.join("\n#{Dash::Commands::App::BOOT_STATE_SEPARATOR}\n"))
+      stats: Dash::HostStats.parse(stats.join("\n#{Dash::Commands::App::BOOT_STATE_SEPARATOR}\n")), puma: puma
+  end
+
+  # A container's workers as Puma has them booted, when its dash-puma file is fresh and in
+  # cluster mode (a single-mode server has no workers to signal), else as counted by
+  # process title: `counts` from Commands::App.worker_counts, `puma` from PumaStats.capture.
+  def self.live_workers(counts, puma, container)
+    return if counts.nil?
+
+    puma[container]&.countable&.booted_workers || counts[container]
+  end
+
+  # The count signals move: Puma's `workers` target, which TTIN and TTOU change at once
+  # while a worker takes its time to boot or exit, so the difference to send is never
+  # counted twice. Process titles without a fresh file.
+  def self.signalled_workers(counts, puma, container)
+    return if counts.nil?
+
+    puma[container]&.countable&.workers_target || counts[container]
   end
 
   # `recorded` is the count `dash scale workers` left on the host, nil when it left none.

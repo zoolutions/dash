@@ -18,8 +18,13 @@ class Dash::Diagnostics::Doctor::WorkerChecks
       Dash::Diagnostics::Doctor::Result.new(:workers, target, status, detail)
     end
 
+    # A pool that cannot be read is that role's warning; the other roles are still checked.
     def role_results(role)
-      hosts = DASH.specific_hosts ? role.hosts & DASH.specific_hosts : role.hosts
+      hosts = begin
+        DASH.specific_hosts ? role.hosts & DASH.specific_hosts : role.hosts
+      rescue Dash::Autoscale::ProviderError => e
+        return [ result(role.to_s, :warn, "could not list the hosts of #{role} (#{e.message}), so their workers were not counted") ]
+      end
       results = {}
       mutex = Mutex.new
       checks = self

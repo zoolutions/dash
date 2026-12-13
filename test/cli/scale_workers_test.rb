@@ -28,6 +28,41 @@ class CliScaleWorkersTest < CliTestCase
     end
   end
 
+  test "with dash-puma, workers signals the difference from Puma's target, not from the processes still running" do
+    stub_running "1.1.1.1" => [ "app-web-123" ]
+    stub_processes "1.1.1.1", { "app-web-123" => 4 }, puma: { "app-web-123" => [ 3, 3 ] }
+    stub_wait "app-web-123", reached: 4
+
+    run_command("workers", "web", "4").tap do |output|
+      assert_equal 1, signals_sent(output, "TTIN", "app-web-123"), "a worker shutting down is a process, not one of Puma's: #{output}"
+      assert_match "app-web-123 on 1.1.1.1: 3 → 4 workers", output
+    end
+  end
+
+  test "with dash-puma, a container already targeting the count sends nothing and waits for its booting worker" do
+    stub_running "1.1.1.1" => [ "app-web-123" ]
+    stub_processes "1.1.1.1", { "app-web-123" => 3 }, puma: { "app-web-123" => [ 2, 3 ] }
+    stub_wait "app-web-123", reached: 2, target: 3
+    stub_web_boot_state
+
+    run_command("workers", "web", "3").tap do |output|
+      assert_equal 0, signals_sent(output, "TTIN", "app-web-123"), output
+      assert_equal 0, signals_sent(output, "TTOU", "app-web-123"), output
+      assert_match "app-web-123 on 1.1.1.1 has 2 of 3 workers booted 30s later\n", output
+    end
+  end
+
+  test "with dash-puma, a zero target beside booted workers is still countable and signalled up" do
+    stub_running "1.1.1.1" => [ "app-web-123" ]
+    stub_processes "1.1.1.1", { "app-web-123" => 2 }, puma: { "app-web-123" => [ 2, 0 ] }
+    stub_wait "app-web-123", reached: 2
+
+    run_command("workers", "web", "2").tap do |output|
+      assert_equal 2, signals_sent(output, "TTIN", "app-web-123"), output
+      assert_no_match "cannot be counted", output
+    end
+  end
+
   test "workers signals down once per surplus worker" do
     stub_running "1.1.1.1" => [ "app-web-123" ]
     stub_processes "1.1.1.1", { "app-web-123" => 3 }
@@ -320,6 +355,14 @@ class CliScaleWorkersTest < CliTestCase
       "2.0 GiB available less 15% headroom (614 MiB of 4.0 GiB). Lower the count, free memory on 1.1.1.1, or set boot/memory_check: warn", error.message
   end
 
+  test "the memory check counts the workers the signals add from Puma's target, as the signals do" do
+    stub_running "1.1.1.1" => [ "app-web-123" ]
+    stub_processes "1.1.1.1", { "app-web-123" => 3 }, total_gib: 4, available_gib: 2, puma: { "app-web-123" => [ 1, 2 ] }
+
+    error = assert_raises(Dash::Cli::BootError) { run_command("workers", "web", "4") }
+    assert_match "needs 1.8 GiB for 2 more workers", error.message
+  end
+
   test "fewer workers need no memory" do
     stub_running "1.1.1.1" => [ "app-web-123" ]
     stub_processes "1.1.1.1", { "app-web-123" => 3 }, total_gib: 4, available_gib: 0
@@ -361,6 +404,43 @@ class CliScaleWorkersTest < CliTestCase
       assert_equal 2, output.scan("docker kill --signal=TTIN app-web-123").size, output
       assert_no_match(/docker exec app-web/, output)
       assert_match "if PID 1 is a supervisor (the image's CMD runs Thruster or tini), set workers/master: auto", output
+    end
+  end
+
+  test "with dash-puma, a TTOU Puma did not take is named by its unmoved target and gets the hint" do
+    stub_running "1.1.1.1" => [ "app-web-123" ]
+    stub_processes "1.1.1.1", { "app-web-123" => 4 }, puma: { "app-web-123" => [ 4, 4 ] }
+    stub_wait "app-web-123", reached: 3, target: 4
+    stub_web_boot_state
+
+    run_command("workers", "web", "3").tap do |output|
+      assert_match "app-web-123 on 1.1.1.1 has 3 workers booted and Puma targets 4 30s after 1 TTOU, not 3", output
+      assert_match "set workers/master: child", output
+      assert_no_match "3 → 3", output
+    end
+  end
+
+  test "with dash-puma, a TTIN Puma took whose workers are still booting gets no supervisor hint" do
+    stub_running "1.1.1.1" => [ "app-web-123" ]
+    stub_processes "1.1.1.1", { "app-web-123" => 2 }, puma: { "app-web-123" => [ 2, 2 ] }
+    stub_wait "app-web-123", reached: 2, target: 4
+    stub_web_boot_state
+
+    run_command("workers", "web", "4").tap do |output|
+      assert_match "app-web-123 on 1.1.1.1 has 2 of 4 workers booted 30s after 2 TTIN\n", output
+      assert_no_match "set workers/master", output
+    end
+  end
+
+  test "with dash-puma, a TTOU Puma took whose worker is still exiting says so" do
+    stub_running "1.1.1.1" => [ "app-web-123" ]
+    stub_processes "1.1.1.1", { "app-web-123" => 4 }, puma: { "app-web-123" => [ 4, 4 ] }
+    stub_wait "app-web-123", reached: 4, target: 3
+    stub_web_boot_state
+
+    run_command("workers", "web", "3").tap do |output|
+      assert_match "app-web-123 on 1.1.1.1 still has 4 workers while Puma targets 3 30s after 1 TTOU\n", output
+      assert_no_match "set workers/master", output
     end
   end
 
@@ -511,6 +591,25 @@ class CliScaleWorkersTest < CliTestCase
     assert_equal [ "WEB_CONCURRENCY", 1, 8 ], json["workers"].values_at("env", "min", "max")
   end
 
+  test "status shows a replica's booted workers and threads from dash-puma, and nulls without it" do
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
+      .with { |*args| args.join(" ").include?("{{.Names}}\\t{{.Status}}") }
+      .returns("app-web-123\tUp 2 hours\n")
+    serving = { index: 0, pid: 12, booted: true, shutting_down: false, busy_threads: 2, max_threads: 3, backlog: 1, pss_bytes: 300 * 1024**2 }
+    booting = { index: 1, pid: 13, booted: false, shutting_down: false, pss_bytes: 410 * 1024**2 }
+    stub_processes "1.1.1.1", { "app-web-123" => 3 }, puma: { "app-web-123" => [ 2, 3, [ serving, serving.merge(index: 2, pid: 14, busy_threads: 1), booting ] ] }
+
+    assert_match "123                  Up 2 hours  2 workers (booted 2 of Puma's target 3, busy 3/6, backlog 2, pss max #{Dash::Utils.human_bytes(410 * 1024**2)})",
+      run_command("status", "web")
+
+    replica = JSON.parse(run_command("status", "web", "--json"))["roles"].first["hosts"]["1.1.1.1"].first
+    assert_equal [ 2, 2, 3, 3, 6, 2, 410 * 1024**2 ], replica.values_at("workers", "booted", "target", "busy", "max", "backlog", "pss_max")
+
+    stub_processes "1.1.1.1", { "app-web-123" => 3 }
+    replica = JSON.parse(run_command("status", "web", "--json"))["roles"].first["hosts"]["1.1.1.1"].first
+    assert_equal [ 3, nil, nil, nil, nil, nil ], replica.values_at("workers", "booted", "busy", "max", "backlog", "pss_max")
+  end
+
   test "status names a count set by hand in env as such" do
     SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
       .with { |*args| args.join(" ").include?("{{.Names}}\\t{{.Status}}") }
@@ -572,21 +671,27 @@ class CliScaleWorkersTest < CliTestCase
     end
 
     # A #worker_snapshot capture: the recorded count, each container's processes, the host's stats.
-    def stub_processes(host, counts, pattern: "cluster worker", recorded: nil, total_gib: nil, available_gib: total_gib)
+    # `puma` is { container => [ booted, target ] } of a fresh dash-puma file, after the marker.
+    def stub_processes(host, counts, pattern: "cluster worker", recorded: nil, total_gib: nil, available_gib: total_gib, puma: {})
       output = counts.map do |name, count|
         "#{MARKER} #{name}\nPID COMMAND\n1 master\n#{(1..count).map { |n| "#{n + 1} #{pattern} #{n}" }.join("\n")}"
       end.join("\n")
       meminfo = total_gib ? "MemTotal: #{total_gib * GIB_KB} kB\nMemAvailable: #{available_gib * GIB_KB} kB" : ""
+      files = puma.map do |name, (booted, target, workers)|
+        "#{name}\t#{JSON.generate(schema: 1, at: "2026-12-12T10:00:00Z", mode: "cluster", workers_target: target, booted_workers: booted, workers: workers.to_a)}\n"
+      end.join
+      readings = "\n#{Dash::Commands::App::PUMA_STATS_MARKER}\n#{Time.utc(2026, 12, 12, 10).to_i + 1}\n#{files}" if puma.any?
 
       SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
         .with { |*args| SSHKit::Backend.current.host.to_s == host && args.join(" ").include?("docker top \"$name\"") }
-        .returns([ recorded.to_s, output, "0.1 0.1 0.1 1/1 1", "4", meminfo, "", "", "1.0 1.0" ].join("\n#{SEPARATOR}\n"))
+        .returns([ recorded.to_s, output, "0.1 0.1 0.1 1/1 1", "4", meminfo, "", "", "1.0 1.0" ].join("\n#{SEPARATOR}\n") + readings.to_s)
     end
 
-    def stub_wait(container, reached:)
+    # What the wait prints at its end: `<workers> <target>`, the target the workers without dash-puma.
+    def stub_wait(container, reached:, target: reached)
       SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
         .with { |*args| args.join(" ").include?("docker top #{container} -o pid,args") }
-        .returns("#{reached}\n")
+        .returns("#{reached} #{target}\n")
     end
 
     # web's boot state when it re-boots at the version it runs: slot 1's container already

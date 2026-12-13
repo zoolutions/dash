@@ -2,6 +2,8 @@
 # A stand-in for a preforking app server (Puma, Unicorn, Pitchfork), for the `workers:`
 # integration test: it forks WEB_CONCURRENCY workers, one more on TTIN and one fewer on
 # TTOU (never below one), and its workers show up in `docker top` as cluster-worker.
+# It also stands in for the dash-puma gem: every second it writes a schema 1 stats file
+# and the one-line booted file to /tmp/dash-puma, each through a rename, as the gem does.
 workers=""
 
 grow() {
@@ -17,6 +19,20 @@ shrink() {
   workers=$(echo "$workers" | sed "s/ $last\$//")
 }
 
+report() {
+  set -- $workers
+  list=""
+  index=0
+  for pid in $workers; do
+    list="$list${list:+,}{\"index\":$index,\"pid\":$pid,\"phase\":0,\"booted\":true,\"shutting_down\":false,\"busy_threads\":0,\"max_threads\":1,\"backlog\":0,\"requests_count\":0}"
+    index=$((index + 1))
+  done
+  mkdir -p /tmp/dash-puma
+  printf '{"schema":1,"at":"%s","server":"puma","puma":"stand-in","pid":%s,"mode":"cluster","workers_target":%s,"booted_workers":%s,"phase":0,"threads":{"min":1,"max":1},"shutdown":{"worker_shutdown_timeout":1,"force_shutdown_after":null},"preload_app":false,"workers":[%s]}\n' \
+    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$$" "$#" "$#" "$list" > /tmp/dash-puma/.stats.json.tmp && mv /tmp/dash-puma/.stats.json.tmp /tmp/dash-puma/stats.json
+  echo "$# $# $(date +%s)" > /tmp/dash-puma/.booted.tmp && mv /tmp/dash-puma/.booted.tmp /tmp/dash-puma/booted
+}
+
 trap grow TTIN
 trap shrink TTOU
 # The nginx base image stops with SIGQUIT.
@@ -25,4 +41,4 @@ trap 'kill $workers; exit 0' TERM INT QUIT
 i=0
 while [ "$i" -lt "${WEB_CONCURRENCY:-1}" ]; do grow; i=$((i + 1)); done
 
-while true; do sleep 1 & wait $!; done
+while true; do report; sleep 1 & wait $!; done

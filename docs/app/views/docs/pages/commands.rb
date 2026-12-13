@@ -34,6 +34,7 @@ class Views::Docs::Pages::Commands < DocsUI::Page
     [ "containers / images", "Show app containers / images on servers; containers --json for every slot as a document" ],
     [ "stale_containers", "Detect app stale containers" ],
     [ "stats", "Show CPU, memory, network and block I/O of the app containers; --json" ],
+    [ "workers [ROLE]", "Show each container's Puma workers from its dash-puma stats file; --json" ],
     [ "live / maintenance", "Switch the app between live and maintenance mode" ],
     [ "rollout <deploy|set|stop>", "Manage a canary rollout of a new version through the proxy — see Canary rollout" ],
     [ "remove", "Remove app containers and images from servers" ],

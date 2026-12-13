@@ -1,0 +1,9 @@
+{ "schema": 1, "at": "2026-12-12T10:00:02.250Z", "server": "puma", "puma": "8.2.0", "pid": 1,
+  "mode": "cluster", "workers_target": 3, "booted_workers": 3, "phase": 0,
+  "threads": { "min": 3, "max": 3 },
+  "shutdown": { "worker_shutdown_timeout": 30, "force_shutdown_after": null },
+  "preload_app": true,
+  "workers": [ { "index": 0, "pid": 12, "phase": 0, "booted": true, "shutting_down": false,
+                 "last_checkin": "2026-12-12T10:00:00.000Z",
+                 "backlog": 0, "running": 3, "pool_capacity": 1, "busy_threads": 2, "max_threads": 3,
+                 "requests_count": 1042, "rss_bytes": 512000000, "pss_bytes": 301000000 } ] }

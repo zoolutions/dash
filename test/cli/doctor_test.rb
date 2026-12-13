@@ -18,6 +18,10 @@ class CliDoctorTest < CliTestCase
     # The drift check reads containers and proxy routes over SSH; tests that are not about
     # it see a consistent fleet.
     stub_drift
+
+    # The Puma checks read each container's dash-puma file over SSH; they have their own
+    # tests (test/diagnostics/doctor_puma_checks_test.rb).
+    Dash::Diagnostics::Doctor::PumaChecks.any_instance.stubs(:run).returns([])
   end
 
   teardown do

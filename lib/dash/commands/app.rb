@@ -15,6 +15,18 @@ class Dash::Commands::App < Dash::Commands::Base
   # prints a PID column first, so no process line starts with it.
   WORKER_CONTAINER_MARKER = "--container--"
 
+  # Heads the #puma_stats half of a #with_puma_stats capture. Neither a section of the
+  # command before it nor a container name can be this line.
+  PUMA_STATS_MARKER = "--puma-stats--"
+
+  # The capture before PUMA_STATS_MARKER, and the #puma_stats answer after it ("" when the
+  # capture has none, which reads as no container having a file). SSHKit hands back binary
+  # strings: bytes that are not UTF-8 (a foreign file at the stats path) are replaced, so
+  # they read as an invalid file.
+  def self.split_puma_stats(output)
+    output.to_s.dup.force_encoding(Encoding::UTF_8).scrub.partition(/^#{Regexp.escape(PUMA_STATS_MARKER)}\n?/).values_at(0, 2)
+  end
+
   # The two halves of a #boot_state or #stale_state capture, raw. Callers decide what an
   # empty half means; the separator line itself is dropped.
   def self.split_state(output)
@@ -221,17 +233,49 @@ class Dash::Commands::App < Dash::Commands::Base
   end
 
   # Waits on the host until `container` runs `count` workers, or `timeout` seconds pass,
-  # then prints the count it saw last - one round trip however long the app server takes.
+  # then prints what it saw last - one round trip however long the app server takes.
+  #
+  # Each pass reads dash-puma's one-line booted file (`<booted> <target> <unix seconds>`)
+  # first: while it is fresh against the host's clock (and not dated ahead of it), the count is Puma's booted workers,
+  # and the wait also needs Puma to target the count. Otherwise, absent, stale or garbled,
+  # it counts the processes matching `process_pattern`, as before dash-puma, and that count
+  # is its target too. It prints `<workers> <target>`, so a caller tells a signal Puma did
+  # not take (its target unmoved) from workers still booting (its target moved).
   def wait_for_workers(container:, count:, timeout:)
     shell [
       "started=$(date +%s);",
       "while true; do",
-      "n=$(#{docker(:top, container, "-o", "pid,args").join(" ")} | tail -n +2 | grep -cF -- #{role.workers.process_pattern.shellescape});",
-      "if [ \"$n\" -eq #{count.to_i} ]; then echo \"$n\"; exit 0; fi;",
-      "if [ \"$(( $(date +%s) - started ))\" -ge #{timeout.to_i} ]; then echo \"$n\"; exit 0; fi;",
+      "f=$(#{docker(:exec, container, :cat, puma_paths.last.shellescape).join(" ")} 2>/dev/null < /dev/null | { read b t s;",
+      "case \"$b:$t:$s\" in (*[!0-9:]*|:*|*::*|*:) exit 0;; esac;", # the leading ( keeps bash's $( ) parser balanced
+      "a=$(( $(date +%s) - s )); if [ \"$a\" -ge -#{Dash::PumaStats::CLOCK_SLACK} ] && [ \"$a\" -le #{Dash::PumaStats::STALE_AFTER} ]; then echo \"$b $t\"; fi; });",
+      "if [ -n \"$f\" ]; then n=${f%% *}; t=${f##* };",
+      "else n=$(#{docker(:top, container, "-o", "pid,args").join(" ")} | tail -n +2 | grep -cF -- #{role.workers.process_pattern.shellescape}); t=$n; fi;",
+      "if [ \"$n\" -eq #{count.to_i} ] && [ \"$t\" -eq #{count.to_i} ]; then echo \"$n $t\"; exit 0; fi;",
+      "if [ \"$(( $(date +%s) - started ))\" -ge #{timeout.to_i} ]; then echo \"$n $t\"; exit 0; fi;",
       "sleep 1;",
       "done"
     ]
+  end
+
+  # The host's clock, then every running container of the role with its dash-puma stats
+  # file on one line, `<name>\t<json>`, or `<name>\t` where it has none (Dash::PumaStats.capture).
+  # Same container list and unreadable marker as #worker_processes, one `sh -c`. The file is
+  # one line; `tr` keeps a hand-written one from breaking the line format.
+  def puma_stats
+    shell [
+      "date +%s;",
+      *pipe(
+        [ "{", *active_containers, "||", :echo, ACTIVE_CONTAINERS_UNREADABLE, ";", "}" ],
+        [ :while, :read, "name;", :do,
+          :if, :"[", "\"$name\"", "=", ACTIVE_CONTAINERS_UNREADABLE, "];", :then, :echo, "\"$name\";",
+          :else, :printf, "\"%s\\t%s\\n\"", "\"$name\"", "\"$(docker exec \"$name\" cat #{puma_paths.first.shellescape} 2>/dev/null < /dev/null | tr -d \"\\n\")\";",
+          "fi;", :done ])
+    ]
+  end
+
+  # `command`, then #puma_stats after PUMA_STATS_MARKER, in one round trip (.split_puma_stats).
+  def with_puma_stats(command)
+    chain command, [ :echo, PUMA_STATS_MARKER ], puma_stats
   end
 
   # The slot's container hostname (`--hostname` at boot), which Sidekiq reports as its
@@ -244,6 +288,7 @@ class Dash::Commands::App < Dash::Commands::Base
   def replica_status
     active_containers_ps format: '"{{.Names}}\t{{.Status}}"'
   end
+
 
   # The names of every running container of the role, whatever its slot. A slot's version
   # and whether it counts as running both come out of the name, so this is all a boot needs
@@ -340,6 +385,12 @@ class Dash::Commands::App < Dash::Commands::Base
   end
 
   private
+    # dash-puma's stats and booted files in this host's containers of the role. A path a
+    # secret sets is not ours to read, so it reads as the default, where nothing is found.
+    def puma_paths
+      Dash::PumaStats.paths(role.env(host).clear)
+    end
+
     # Sets `c` to the lowest PID whose parent is `parent` (a PID or a shell variable), or to
     # nothing: the oldest child, as PIDs count up from the container's start.
     def oldest_child_of(parent)

@@ -17,13 +17,14 @@ class Views::Docs::Pages::Debugging < DocsUI::Page
     [ "dash audit --json", "The audit log per host, parsed into recorded_at, performer, tags, message" ],
     [ "dash lock status --json", "Whether the deploy lock is held, by whom, since when, why" ],
     [ "dash report show --json [--last N]", "The saved deploy reports, most recent first (at most 20)" ],
-    [ "dash scale status --json", "Per role: replica bounds and each host's slots" ],
+    [ "dash scale status --json", "Per role: replica bounds and each host's slots; with workers:, each replica's live workers and its dash-puma threads, backlog and PSS" ],
     [ "dash autoscale explain ROLE --json", "What the autoscale controller's next tick would decide for ROLE, with every input" ],
     [ "dash autoscale history [ROLE] --json", "The controller's decision log: actions, reason codes, errors and inputs" ],
     [ "dash autoscale status --json", "The controller's heartbeat (running, stale or stopped) and the paused roles" ],
     [ "dash autoscale signal ROLE --json", "One live sample of ROLE's signal and each guard, with latencies, read from this machine" ],
     [ "dash autoscale simulate --samples FILE --json", "A --record file replayed with deploy.yml's thresholds now: simulated actions and a summary per role" ],
     [ "dash app stats [--json]", "Each container's CPU, memory against its limit, network and block I/O, PIDs" ],
+    [ "dash app workers [ROLE] [--json]", "Each container's Puma workers from its dash-puma stats file: booted, threads, backlog, requests, PSS" ],
     [ "dash accessory stats NAME|all [--json]", "The same for an accessory's container on its hosts" ],
     [ "dash server stats [--json]", "Each host's load against its CPUs, memory, swap, disk for / and Docker's data root, uptime" ]
   ].freeze
@@ -53,7 +54,8 @@ class Views::Docs::Pages::Debugging < DocsUI::Page
     [ "controller_status", "dash autoscale status --json" ],
     [ "signal_sample", "dash autoscale signal ROLE --json (role)" ],
     [ "container_stats", "dash app stats --json and dash accessory stats all --json together" ],
-    [ "host_stats", "dash server stats --json" ]
+    [ "host_stats", "dash server stats --json" ],
+    [ "puma_workers", "dash app workers --json" ]
   ].freeze
 
   def content

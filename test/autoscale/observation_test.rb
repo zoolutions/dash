@@ -81,6 +81,36 @@ class AutoscaleObservationTest < DiagnosticsTestCase
     assert_equal [ nil ], Dash::Autoscale::Observation.take(DASH.config.role(:web)).workers.dig("1.1.1.1", :live)
   end
 
+  test "with a fresh dash-puma file the ladder steps from Puma's target, what the signals move, even mid-change" do
+    configure :deploy_with_scale_workers
+    Dash::Autoscale::Pool.any_instance.stubs(:members_for).returns([])
+    stub_capture "1.1.1.1", "{{.Names}}\\t{{.Status}}", "app-web-123\tUp\napp-web.2-123\tUp\n"
+    marker, separator = Dash::Commands::App::WORKER_CONTAINER_MARKER, Dash::Commands::App::BOOT_STATE_SEPARATOR
+    processes = "#{marker} app-web-123\nPID COMMAND\n1 master\n2 cluster worker 1\n3 cluster worker 2\n#{marker} app-web.2-123\nPID COMMAND\n1 master\n2 cluster worker 1\n3 cluster worker 2\n"
+    file = ->(booted, target) { JSON.generate(schema: 1, at: "2026-12-12T10:00:00Z", mode: "cluster", workers_target: target, booted_workers: booted, workers: []) }
+    puma = "#{Time.utc(2026, 12, 12, 10).to_i}\napp-web-123\t#{file.(3, 4)}\napp-web.2-123\t#{file.(2, 2)}\n"
+    stub_capture "1.1.1.1", "docker top", [ "", processes, "", "4", "", "", "", "" ].join("\n#{separator}\n") + "\n#{Dash::Commands::App::PUMA_STATS_MARKER}\n#{puma}"
+
+    assert_equal [ 4, 2 ], Dash::Autoscale::Observation.take(DASH.config.role(:web)).workers.dig("1.1.1.1", :live)
+  end
+
+  test "a container whose workers could not be counted stays nil even with Puma's target" do
+    assert_nil Dash::Autoscale::Observation.settled(workers: nil, target: 3)
+    assert_equal [ 4, 2 ], [ Dash::Autoscale::Observation.settled(workers: 3, target: 4), Dash::Autoscale::Observation.settled(workers: 2, target: nil) ]
+  end
+
+  test "a single-mode file gives the ladder no target, so it reads the counted workers, as the signals do" do
+    configure :deploy_with_scale_workers
+    Dash::Autoscale::Pool.any_instance.stubs(:members_for).returns([])
+    stub_capture "1.1.1.1", "{{.Names}}\\t{{.Status}}", "app-web-123\tUp\n"
+    single = JSON.generate(JSON.parse(File.read(File.expand_path("../fixtures/puma_stats/single.json", __dir__))))
+    puma = "#{Time.utc(2026, 12, 12, 10).to_i + 3}\napp-web-123\t#{single}\n"
+    stub_capture "1.1.1.1", "docker top", [ "", "#{Dash::Commands::App::WORKER_CONTAINER_MARKER} app-web-123\nPID COMMAND\n1 puma\n", "", "4", "", "", "", "" ]
+      .join("\n#{Dash::Commands::App::BOOT_STATE_SEPARATOR}\n") + "\n#{Dash::Commands::App::PUMA_STATS_MARKER}\n#{puma}"
+
+    assert_equal [ 0 ], Dash::Autoscale::Observation.take(DASH.config.role(:web)).workers.dig("1.1.1.1", :live)
+  end
+
   test "a host whose CPUs or memory could not be read has no base or ceiling, so the policy holds instead of sizing it to min" do
     configure :deploy_with_scale_workers
     Dash::Autoscale::Pool.any_instance.stubs(:members_for).returns([])

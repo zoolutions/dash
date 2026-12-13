@@ -15,6 +15,7 @@ class Views::Docs::Pages::WorkerProcesses < DocsUI::Page
     preflight
     runtime
     autoscaling
+    dash_puma
     reading_it
   end
 
@@ -111,7 +112,8 @@ class Views::Docs::Pages::WorkerProcesses < DocsUI::Page
         `dash scale workers web 3` takes the deploy lock and changes every
         running container of the role in place: it sends the master
         `signals/up` (TTIN) or `signals/down` (TTOU), once per worker of
-        difference, then waits on the host until `docker top` shows the count.
+        difference, then waits on the host until `docker top` shows the count
+        (with dash-puma, until Puma targets and has the count booted).
         No second container starts, so the host never holds old and new at once.
         Before any signal, it checks that the workers it adds fit what each host
         has free, the same way and with the same `boot/memory_check` as a deploy.
@@ -233,6 +235,73 @@ class Views::Docs::Pages::WorkerProcesses < DocsUI::Page
     end
   end
 
+  def dash_puma
+    DocsUI::Section("Booted workers with dash-puma") do
+      md <<~'MD'
+        Without help, dash counts workers by process title in `docker top`, which
+        cannot tell a worker that is booting from one that serves. The
+        [dash-puma](https://github.com/zoolutions/dash-puma) gem has Puma's master
+        keep a stats file in the container, which dash reads with one
+        `docker exec … cat` per container:
+
+        ```ruby
+        # Gemfile
+        gem "dash-puma"
+
+        # config/puma.rb
+        plugin :dash
+        ```
+
+        While a container's file is fresh (written in the last 30 seconds, by the
+        host's clock) and Puma runs in cluster mode, dash:
+
+        - counts the **booted** workers, so `dash scale status`, its `--json`, the
+          MCP `scale_status` tool see what serves, not what was forked. The
+          autoscaler's worker ladder steps from Puma's worker target, the count
+          the signals move, so a step taken while a worker boots or exits is
+          never applied twice;
+        - sends `dash scale workers` signals by Puma's own worker target, so a
+          worker still booting or exiting is never signalled twice, and waits until
+          Puma has the count booted. A worker that boots the app itself (no
+          `preload_app`) can take longer than the 30-second default: give
+          `--timeout` enough to cover a worker's boot, or the host is re-booted
+          instead. The autoscaler always waits 30 seconds, and a step that misses
+          it counts as failed (the workers still arrive);
+        - adds each replica's booted workers, Puma's target, busy and total
+          threads, backlog and largest worker PSS to `dash scale status`. A file
+          dated more than a second ahead of the host's clock is never fresh.
+
+        `dash app workers [ROLE]` (and `--json`, and the MCP `puma_workers` tool)
+        shows every container's file: a summary, then each worker's pid, phase,
+        booted state, busy threads, backlog, requests and PSS. The file sits at
+        `DASH_PUMA_STATS` (default `/tmp/dash-puma/stats.json`), the one-line booted
+        file beside it or at `DASH_PUMA_BOOTED`: set either in the role's `env`
+        `clear`, never as a secret, since dash reads the path from there.
+
+        `dash doctor` checks, under **Puma**:
+
+        - that `stop_timeout` covers Puma's `worker_shutdown_timeout` plus 5
+          seconds, since `docker stop` kills a container that has not stopped in
+          time, in-flight requests and all. Without `stop_timeout`, a proxied role
+          gets its `options/stop-timeout` or docker's 10 seconds, and a role
+          without the proxy its `drain_timeout`. A deploy drains a proxied role
+          through dash-proxy first, but `dash app stop` and a host shutdown do
+          not;
+        - with `workers/memory`, that no worker's PSS exceeds it, since the memory
+          fit would then over-pack the host;
+        - a stale, future-dated or malformed file, or one of a schema this dash
+          does not read;
+        - a container without the file beside one that has it, since the checks
+          above then see only part of the host.
+
+        A proxied role without the file gets a hint to install dash-puma. Without the
+        gem, with a stale file or in single mode, scaling, `dash scale status` and
+        the autoscaler count process titles as before; `dash app workers` and
+        `dash doctor` report the file's state instead.
+      MD
+    end
+  end
+
   def reading_it
     DocsUI::Section("Reading it") do
       md <<~'MD'
@@ -242,6 +311,7 @@ class Views::Docs::Pages::WorkerProcesses < DocsUI::Page
         - `dash doctor` reports the fit per host: ok, a warning where even `min`
           workers cannot fit old and new containers together, and a failure where
           a deploy now would fail its preflight.
+        - `dash app workers` shows each container's Puma workers, with dash-puma.
         - The hooks `pre-scale-workers` and `post-scale-workers` get
           `DASH_ROLE`, `DASH_HOSTS` and `DASH_WORKERS`.
 
