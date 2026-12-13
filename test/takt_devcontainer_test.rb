@@ -48,8 +48,11 @@ class TaktDevcontainerTest < ActiveSupport::TestCase
 
   # Without its platform in the lockfile, prepare's bundle install re-resolves
   # and fails on an arm64 worker (nokogiri has no match for every platform).
+  # The committed lockfile, which Takt ships: CI deletes Gemfile.lock and
+  # resolves afresh before the suite runs.
   test "Gemfile.lock resolves for both Linux architectures the fleet runs" do
-    platforms = read("Gemfile.lock")[/^PLATFORMS\n((?:  \S+\n)+)/, 1].split
+    lockfile = IO.popen(%w[ git show HEAD:Gemfile.lock ], chdir: ROOT, &:read)
+    platforms = lockfile[/^PLATFORMS\n((?:  \S+\n)+)/, 1].split
 
     assert_includes platforms, "aarch64-linux"
     assert_includes platforms, "x86_64-linux"
