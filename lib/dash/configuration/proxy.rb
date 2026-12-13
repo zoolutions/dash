@@ -144,6 +144,8 @@ class Dash::Configuration::Proxy
     compress: :per_app,
     "compress-content-type": :per_app,
     "compress-min-length": :per_app,
+    "compress-jitter": :per_app,
+    "compress-disable-on-auth": :per_app,
 
     # --- Both, deliberately: each layer has a real connection pool to its own
     # targets (LB -> per-host proxies, per-host proxy -> app containers), so
@@ -612,7 +614,11 @@ class Dash::Configuration::Proxy
       {
         compress: settings["encodings"].presence || DEFAULT_COMPRESSION_ENCODINGS,
         "compress-content-type": settings["content_types"].presence,
-        "compress-min-length": settings["min_length"]
+        "compress-min-length": settings["min_length"],
+        # The BREACH guards. A jitter of 0 is a value - it switches the padding off -
+        # so only an absent key leaves the proxy's default.
+        "compress-jitter": settings["jitter"],
+        "compress-disable-on-auth": settings["disable_on_auth"] ? true : nil
       }.compact
     end
 

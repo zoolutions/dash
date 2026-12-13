@@ -603,11 +603,18 @@ proxy:
   #
   # Whether to buffer request and response bodies in the proxy.
   #
-  # By default, buffering is enabled with a max request body size of 1GB and no limit
-  # for response size.
+  # Both are buffered by default, with no limit on either body: `max_request_body`
+  # and `max_response_body` are byte counts, and 0 (the proxy's default) means
+  # unlimited. A request over `max_request_body` is refused with 413.
   #
-  # You can also set the memory limit for buffering, which defaults to 1MB; anything
-  # larger than that is written to disk.
+  # Response buffering only holds responses that declare a `Content-Length`. Event
+  # streams and responses of unknown length - `ActionController::Live`, Turbo
+  # Streams over SSE, chunked downloads - stream straight through, uncapped, and a
+  # `103 Early Hints` the app sends reaches the client before the final response.
+  #
+  # `memory` is how much of each body is held in memory, 1MB by default; the rest
+  # spills to disk. Where it spills, and how much all spill files may hold together,
+  # is proxy-wide and set under `run/buffering` below.
   buffering:
     requests: true
     responses: true
@@ -642,6 +649,19 @@ proxy:
   # `text/event-stream` is never compressed unless you name it here — holding
   # bytes back to fill the encoder's window is exactly what an event stream's
   # client asked you not to do.
+  #
+  # Two guards against BREACH, where the compressed length of a page that
+  # reflects input next to a secret (a CSRF token, a session value) gives the
+  # secret away. `jitter` pads each compressed response with 0 to that many
+  # random bytes, so its length no longer tracks its content byte for byte. That
+  # makes the attack slower, not impossible: enough repeated requests average the
+  # noise out, which is what `disable_on_auth` is for. Jitter is on with
+  # compression, at the proxy's default of 32, and runs from 0 (off) to 256. The
+  # padding sits where every decoder skips it. `disable_on_auth: true` leaves a
+  # response uncompressed when its request carries `Cookie`, `Authorization` or
+  # `X-Csrf-Token`, or the response sets a cookie: the responses where a secret
+  # can sit next to reflected input. Thruster's `GZIP_COMPRESSION_JITTER` and
+  # `GZIP_COMPRESSION_DISABLE_ON_AUTH` are these two.
   compress:
     enabled: true
     encodings:
@@ -652,6 +672,8 @@ proxy:
       - text/html
       - application/json
     min_length: 1024
+    jitter: 32
+    disable_on_auth: false
 
   # Response cache
   #
@@ -844,7 +866,7 @@ proxy:
                                    # below already embeds its ghcr.io host
     repository: ghcr.io/zoolutions/dash-proxy # Container repository for the
                                    # dash-proxy image (this is the default)
-    version: v1.1.0.6              # Version tag of the dash-proxy image to use.
+    version: v1.1.0.7              # Version tag of the dash-proxy image to use.
                                    # Defaults to the minimum version this gem
                                    # requires - only pin it to roll forward early,
                                    # never below the default
@@ -1111,6 +1133,29 @@ proxy:
       store: redis://cache.example.com:6379/0
       store_timeout: 2
       memory_size: 134_217_728
+
+    # Buffer spool
+    #
+    # Where buffered bodies go once they outgrow `proxy/buffering/memory`, and how
+    # much they may hold together. Proxy-wide: one spool serves every service on
+    # this proxy. Changing either reboots the proxy on the next deploy.
+    #
+    # `dir` is a path inside the proxy container (default the container's temp
+    # directory). The proxy runs as the non-root `dash-proxy` user, so it must be
+    # able to create and write the directory, or the proxy does not boot: a path
+    # under `/home/dash-proxy` always works. To spill onto a host disk, mount it
+    # there with `options` below (`volume: [ "/srv/dash-spool:/home/dash-proxy/spool" ]`)
+    # and give the host directory to uid 1001 first (`chown 1001 /srv/dash-spool`).
+    # Leftover spill files in it are removed when the proxy starts.
+    #
+    # `disk_limit` caps the bytes every spill file together may hold, as a size
+    # such as `2G` or `512M`, or a byte count (default none). Past it a request
+    # body is refused with 413 and a buffered response with 507. During a
+    # `port_holder` handoff each proxy generation counts its own spills.
+    buffering:
+      dir: /home/dash-proxy/spool
+      disk_limit: 2G
+
     # `options` are `docker run` options for the proxy container - resource
     # limits, labels, extra mounts - NOT dash-proxy flags. A dash-proxy flag
     # the gem has no key for goes in `flags` above instead.
