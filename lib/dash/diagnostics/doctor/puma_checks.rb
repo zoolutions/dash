@@ -6,7 +6,7 @@
 #   in-flight requests and all, so the stop timeout needs the budget plus STOP_MARGIN.
 # - With `workers/memory`, the largest worker PSS seen against that budget: a worker that
 #   costs more than the budget says makes the memory fit over-pack the host.
-# - A web role whose containers have no file gets a hint, never a warning: dash-puma is
+# - A proxied role whose containers have no file gets a hint, never a warning: dash-puma is
 #   optional. A container without one beside a container with a fresh one warns.
 #
 # A stale file (its reporter stopped) or one of another schema warns. Hosts running nothing
@@ -27,8 +27,13 @@ class Dash::Diagnostics::Doctor::PumaChecks
       Dash::Diagnostics::Doctor::Result.new(:puma, target, status, detail)
     end
 
+    # A pool that cannot be read is that role's warning; the other roles are still checked.
     def role_results(role)
-      hosts = DASH.specific_hosts ? role.hosts & DASH.specific_hosts : role.hosts
+      hosts = begin
+        DASH.specific_hosts ? role.hosts & DASH.specific_hosts : role.hosts
+      rescue Dash::Autoscale::ProviderError => e
+        return [ result(role.to_s, :warn, "could not list the hosts of #{role} (#{e.message}), so their dash-puma stats were not read") ]
+      end
       results = {}
       mutex = Mutex.new
       checks = self

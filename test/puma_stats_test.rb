@@ -90,8 +90,9 @@ class PumaStatsTest < ActiveSupport::TestCase
     assert JSON.generate(reading.stats.to_h), "a bad byte inside a string must not break --json"
   end
 
-  test "a shutdown of the wrong type is left out rather than raised" do
+  test "a shutdown of the wrong type, or a negative one, is left out rather than raised" do
     assert_nil Dash::PumaStats.parse(JSON.generate(fixture(:cluster).merge("shutdown" => "30")), now: WRITTEN_AT).shutdown_budget
+    assert_nil Dash::PumaStats.parse(JSON.generate(fixture(:cluster).merge("shutdown" => { "worker_shutdown_timeout" => -5 })), now: WRITTEN_AT).shutdown_budget
   end
 
   test "a negative count, or a worker field of the wrong type, reads as an invalid file" do

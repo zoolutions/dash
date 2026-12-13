@@ -113,7 +113,7 @@ class Views::Docs::Pages::WorkerProcesses < DocsUI::Page
         running container of the role in place: it sends the master
         `signals/up` (TTIN) or `signals/down` (TTOU), once per worker of
         difference, then waits on the host until `docker top` shows the count
-        (with dash-puma, until Puma has the count booted).
+        (with dash-puma, until Puma targets and has the count booted).
         No second container starts, so the host never holds old and new at once.
         Before any signal, it checks that the workers it adds fit what each host
         has free, the same way and with the same `boot/memory_check` as a deploy.
@@ -283,16 +283,18 @@ class Views::Docs::Pages::WorkerProcesses < DocsUI::Page
         - that `stop_timeout` covers Puma's `worker_shutdown_timeout` plus 5
           seconds, since `docker stop` kills a container that has not stopped in
           time, in-flight requests and all. Without `stop_timeout`, a proxied role
-          gets its `options/stop-timeout` or docker's 10 seconds: a deploy drains
-          it through dash-proxy first, but `dash app stop` and a host shutdown do
+          gets its `options/stop-timeout` or docker's 10 seconds, and a role
+          without the proxy its `drain_timeout`. A deploy drains a proxied role
+          through dash-proxy first, but `dash app stop` and a host shutdown do
           not;
         - with `workers/memory`, that no worker's PSS exceeds it, since the memory
           fit would then over-pack the host;
-        - a stale file, or one of a schema this dash does not read;
+        - a stale, future-dated or malformed file, or one of a schema this dash
+          does not read;
         - a container without the file beside one that has it, since the checks
           above then see only part of the host.
 
-        A web role without the file gets a hint to install dash-puma. Without the
+        A proxied role without the file gets a hint to install dash-puma. Without the
         gem, with a stale file or in single mode, scaling, `dash scale status` and
         the autoscaler count process titles as before; `dash app workers` and
         `dash doctor` report the file's state instead.

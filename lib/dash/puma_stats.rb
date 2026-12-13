@@ -141,7 +141,7 @@ class Dash::PumaStats
   # has no workers to wait for.
   def shutdown_budget
     budget = @data["shutdown"]["worker_shutdown_timeout"] if cluster? && @data["shutdown"].is_a?(Hash)
-    budget if budget.is_a?(Numeric)
+    budget if budget.is_a?(Numeric) && budget.to_f.finite? && budget >= 0
   end
 
   def workers

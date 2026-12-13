@@ -99,6 +99,17 @@ class DiagnosticsDoctorPumaChecksTest < DiagnosticsTestCase
     assert_match "could not read the dash-puma stats (Errno::ECONNREFUSED", results.first.last
   end
 
+  test "a role whose pool cannot be read warns, and the other roles are still checked" do
+    jobs = DASH.config.role(:jobs)
+    jobs.stubs(:hosts).raises(Dash::Autoscale::ProviderError, "provider down")
+    Dash::Diagnostics::Doctor.stubs(:scoped_roles).returns([ jobs, DASH.config.role(:web) ])
+    DASH.config.role(:web).stubs(:stop_timeout).returns(60)
+    stub_puma({ "app-web-999" => file })
+
+    assert_equal [ [ "jobs", :warn, "could not list the hosts of jobs (provider down), so their dash-puma stats were not read" ],
+      [ "web 1.1.1.1", :ok, "dash-puma reports 3 of 3 workers booted in 1 container" ] ], results
+  end
+
   test "is part of the doctor, titled Puma" do
     assert_equal "Puma", Dash::Diagnostics::Doctor::Result.new(:puma, "web 1.1.1.1", :ok, "").title
     Dash::Diagnostics::Doctor::PumaChecks.any_instance.expects(:run).returns([])

@@ -558,12 +558,15 @@ class CliScaleWorkersTest < CliTestCase
     SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
       .with { |*args| args.join(" ").include?("{{.Names}}\\t{{.Status}}") }
       .returns("app-web-123\tUp 2 hours\n")
-    stub_processes "1.1.1.1", { "app-web-123" => 3 }, puma: { "app-web-123" => [ 2, 3 ] }
+    serving = { index: 0, pid: 12, booted: true, shutting_down: false, busy_threads: 2, max_threads: 3, backlog: 1, pss_bytes: 300 * 1024**2 }
+    booting = { index: 1, pid: 13, booted: false, shutting_down: false, pss_bytes: 410 * 1024**2 }
+    stub_processes "1.1.1.1", { "app-web-123" => 3 }, puma: { "app-web-123" => [ 2, 3, [ serving, serving.merge(index: 2, pid: 14, busy_threads: 1), booting ] ] }
 
-    assert_match "123                  Up 2 hours  2 workers (booted 2 of Puma's target 3, busy 0/0, backlog 0)", run_command("status", "web")
+    assert_match "123                  Up 2 hours  2 workers (booted 2 of Puma's target 3, busy 3/6, backlog 2, pss max #{Dash::Utils.human_bytes(410 * 1024**2)})",
+      run_command("status", "web")
 
     replica = JSON.parse(run_command("status", "web", "--json"))["roles"].first["hosts"]["1.1.1.1"].first
-    assert_equal [ 2, 2, 0, 0, 0, nil ], replica.values_at("workers", "booted", "busy", "max", "backlog", "pss_max")
+    assert_equal [ 2, 2, 3, 3, 6, 2, 410 * 1024**2 ], replica.values_at("workers", "booted", "target", "busy", "max", "backlog", "pss_max")
 
     stub_processes "1.1.1.1", { "app-web-123" => 3 }
     replica = JSON.parse(run_command("status", "web", "--json"))["roles"].first["hosts"]["1.1.1.1"].first
@@ -637,8 +640,8 @@ class CliScaleWorkersTest < CliTestCase
         "#{MARKER} #{name}\nPID COMMAND\n1 master\n#{(1..count).map { |n| "#{n + 1} #{pattern} #{n}" }.join("\n")}"
       end.join("\n")
       meminfo = total_gib ? "MemTotal: #{total_gib * GIB_KB} kB\nMemAvailable: #{available_gib * GIB_KB} kB" : ""
-      files = puma.map do |name, (booted, target)|
-        "#{name}\t#{JSON.generate(schema: 1, at: "2026-12-12T10:00:00Z", mode: "cluster", workers_target: target, booted_workers: booted, workers: [])}\n"
+      files = puma.map do |name, (booted, target, workers)|
+        "#{name}\t#{JSON.generate(schema: 1, at: "2026-12-12T10:00:00Z", mode: "cluster", workers_target: target, booted_workers: booted, workers: workers.to_a)}\n"
       end.join
       readings = "\n#{Dash::Commands::App::PUMA_STATS_MARKER}\n#{Time.utc(2026, 12, 12, 10).to_i + 1}\n#{files}" if puma.any?
 
