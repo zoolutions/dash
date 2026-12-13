@@ -160,6 +160,11 @@ class Views::Docs::Pages::ServingWithoutThruster < DocsUI::Page
         - On a proxied role, Thruster listens on a port other than
           `proxy/app_port`: its `THRUSTER_HTTP_PORT` or `HTTP_PORT` (the prefixed
           one wins), or 80 when neither is set. dash-proxy then routes past it.
+          A port variable that differs from `proxy/app_port` warns even when
+          no Thruster was seen (a shell entrypoint that did not `exec` hides
+          it), worded as "if Thruster runs in this container".
+        - PID 1's name could not be read (the container is restarting, or the
+          image has no `sh`), so Thruster was not looked for.
 
         A host running nothing of the role says nothing.
       MD

@@ -71,7 +71,8 @@ class Dash::Diagnostics::Doctor::ThrusterChecks
       warnings = [ (wrap_warning(role) if thruster && wrapped?(role)), (port_warning(role, env, thruster) if role.running_proxy?) ].compact
       return warnings.map { |detail| result(target, :warn, detail) } if warnings.any?
 
-      [ result(target, :ok, ok_detail(role, container.strip, processes, thruster)) ]
+      # A PID 1 whose name could not be read was not checked, so it is no pass.
+      [ result(target, processes.empty? ? :warn : :ok, ok_detail(role, container.strip, processes, thruster)) ]
     end
 
     def wrap_warning(role)
