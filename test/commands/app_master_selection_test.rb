@@ -214,17 +214,14 @@ class CommandsAppMasterSelectionTest < ActiveSupport::TestCase
       assert_equal "#{line}\n", err
     end
 
-    # The selection, the refusal and the handler guard signal_master sends, through
-    # Base#shell and the same quoting SSHKit gives it, with `echo "$t"` in place of the kill.
+    # The body of the `docker exec … sh -c` signal_master sends, as SSHKit quotes it, with
+    # `echo "$t"` in place of the final kill.
     def run_selection(tree, role:)
       with_proc(tree) do |proc_root|
-        app = new_command(role: role)
-        descend = app.role.workers.master == "auto"
-        *guard, kill = app.send(:kill_if_caught, "TTOU", proc_root: proc_root)
-        assert_equal "kill -s TTOU $t", kill
-        command = app.send(:shell, [ *app.send(:master_selection, "TTOU", descend: descend, proc_root: proc_root), *app.send(:refuse_without_master, "TTOU"), *guard, "echo \"$t\"" ])
-        *, script = Shellwords.split(SSHKit::Command.new(*command).to_command)
-        Open3.capture3("sh", "-c", script)
+        *docker, script = Shellwords.split(SSHKit::Command.new(*new_command(role: role).signal_master("TTOU", container: "app-999", proc_root: proc_root)).to_command)
+        assert_equal %w[ docker exec app-999 sh -c ], docker.last(5)
+        assert script.end_with?("; kill -s TTOU $t"), script
+        Open3.capture3("sh", "-c", script.delete_suffix("kill -s TTOU $t") + "echo \"$t\"")
       end
     end
 

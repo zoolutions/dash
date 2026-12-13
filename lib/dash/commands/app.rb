@@ -207,15 +207,16 @@ class Dash::Commands::App < Dash::Commands::Base
   # not a supervisor (Thruster, tini, docker-init), else from the children of every
   # supervisor it reaches from PID 1. Both refuse when no candidate catches the signal, in
   # one stderr line naming each one and why, and never signal a process that does not
-  # catch it: a wrapper that is not PID 1 would be stopped or killed by it.
-  def signal_master(signal, container:)
+  # catch it: a wrapper that is not PID 1 would be stopped or killed by it. `proc_root`
+  # stands in for the container's /proc in tests.
+  def signal_master(signal, container:, proc_root: PROC_ROOT)
     if role.workers.master == "pid1"
       docker :kill, "--signal=#{signal}", container
     else
       docker :exec, container, *shell([
-        *master_selection(signal, descend: role.workers.master == "auto"),
+        *master_selection(signal, descend: role.workers.master == "auto", proc_root: proc_root),
         *refuse_without_master(signal),
-        *kill_if_caught(signal)
+        *kill_if_caught(signal, proc_root: proc_root)
       ])
     end
   end

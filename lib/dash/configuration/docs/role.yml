@@ -139,13 +139,14 @@ servers:
     # container when it signals. When that is not a supervisor (thrust, thruster, tini,
     # dumb-init, docker-init), it signals PID 1; when it is, it picks from the children of
     # every supervisor it reaches from PID 1 through supervisors only (a supervisor child
-    # is gone down into, never signalled), so a Rails image's `CMD ["./bin/thrust", ...]`
+    # is descended into, never signalled), so a Rails image's `CMD ["./bin/thrust", ...]`
     # or `docker run --init` needs nothing set. `child` picks from the children of PID 1
     # (a supervisor auto does not know by name). Both skip zombies, processes with an empty
     # command line and processes with no handler for the signal; of the rest, depth first
     # (each supervisor's children by PID, a supervisor child's own children in its place),
-    # the first that is the parent of a `process_pattern` process wins, else the first. A
-    # daemon PID 1 adopted, or an exited child it never reaped, is skipped that way. When
+    # the first that is the parent of a `process_pattern` process wins, else the first. An
+    # exited child PID 1 never reaped is skipped as a zombie, and a daemon it adopted is
+    # skipped unless it catches the signal (then the workers' parent still wins). When
     # none qualifies they refuse, naming each candidate and why. `pid1` signals PID 1 with
     # `docker kill`, for an image without `sh` (which `auto` and `child` need) whose PID 1
     # is the app server itself: a wrapper at PID 1 would get the signals.

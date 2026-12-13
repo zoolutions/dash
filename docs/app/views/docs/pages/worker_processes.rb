@@ -138,7 +138,7 @@ class Views::Docs::Pages::WorkerProcesses < DocsUI::Page
         each time it signals. When it is not a supervisor (`thrust`, `thruster`,
         `tini`, `dumb-init`, `docker-init`), PID 1 gets the signal. When it is,
         the candidates are the children of every supervisor reached from PID 1
-        through supervisors only: a supervisor child is gone down into, never
+        through supervisors only: a supervisor child is descended into, never
         signalled. A Rails image's `CMD ["./bin/thrust", "./bin/rails", "server"]`,
         `docker run --init`, or both at once, need nothing set. Set
         `master: child` for a supervisor dash does not know by name: its

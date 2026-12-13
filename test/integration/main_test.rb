@@ -456,11 +456,11 @@ class MainTest < IntegrationTest
       assert_match "KAMAL_ROLES=web", output
     end
 
-    # The workers `docker top` shows in a container, counted the way dash counts them.
     def container_id(host, container)
       vm_exec(host, "docker inspect --format {{.Id}} #{container}", capture: true).strip
     end
 
+    # The workers `docker top` shows in a container, counted the way dash counts them.
     def live_workers(host, container)
       vm_exec(host, "docker top #{container} -o pid,args", capture: true).lines.count { |line| line.include?("cluster-worker") }
     end
