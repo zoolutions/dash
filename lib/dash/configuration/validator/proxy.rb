@@ -591,8 +591,16 @@ class Dash::Configuration::Validator::Proxy < Dash::Configuration::Validator
     # proxy boots, which takes the proxy down rather than failing the deploy.
     def validate_run_buffering!(buffering)
       with_context("run/buffering") do
-        if buffering.key?("disk_limit") && Dash::Utils.size_in_bytes(buffering["disk_limit"]).nil?
-          error "disk_limit '#{buffering["disk_limit"]}' is not a size such as 2G or 512M"
+        if buffering.key?("disk_limit")
+          limit = buffering["disk_limit"]
+          bytes = Dash::Utils.size_in_bytes(limit)
+
+          if bytes.nil?
+            error "disk_limit '#{limit}' is not a size such as 2G or 512M"
+          elsif bytes.zero? && limit.to_s.strip.to_f.positive?
+            # The proxy reads 0 as no limit, so a fraction that truncates to it lifts the cap.
+            error "disk_limit '#{limit}' is under one byte - write 0 for no limit"
+          end
         end
 
         if (dir = buffering["dir"]).present? && !dir.to_s.start_with?("/")
@@ -608,9 +616,13 @@ class Dash::Configuration::Validator::Proxy < Dash::Configuration::Validator
     # deploy has already reached the host.
     def validate_compress!(compress)
       with_context("compress") do
-        # `compress` may be a boolean, so the generic walk stops at its type: the
-        # block's own keys and their types are checked against the example here.
-        validate_against_example! compress, example["compress"]
+        # `compress` may be a boolean, so the generic walk stops at its type: a typo in
+        # the block would keep a default without a word. The older keys keep the loose
+        # shapes compress_options has always read (a scalar encoding, a string length);
+        # the BREACH guards are typed, since the proxy refuses anything else.
+        check_unknown_keys! compress, example["compress"]
+        with_context("jitter") { validate_type! compress["jitter"], Integer } if compress.key?("jitter")
+        with_context("disable_on_auth") { validate_type! compress["disable_on_auth"], TrueClass } if compress.key?("disable_on_auth")
 
         # An explicit false is a deliberate off switch - the tuned settings may
         # stay for when it is flipped back on. (Distinct from an absent enabled

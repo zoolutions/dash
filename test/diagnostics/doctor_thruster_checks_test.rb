@@ -73,7 +73,21 @@ class DiagnosticsDoctorThrusterChecksTest < DiagnosticsTestCase
     web.proxy.stubs(:app_port).returns(3000)
     stub_probe "app-web-999\tthrust\nHTTP_PORT=3000\n"
 
-    assert_equal [ [ "web 1.1.1.1", :ok, "Thruster (PID 1 of app-web-999) listens on app_port 3000" ] ], results
+    assert_equal [ [ "web 1.1.1.1", :ok, "Thruster (thrust in app-web-999) listens on app_port 3000" ] ], results
+  end
+
+  # `docker run --init` puts docker-init at PID 1, above Thruster: the probe walks past it.
+  test "Thruster under an init at PID 1 is found" do
+    web.proxy.stubs(:app_port).returns(80)
+    stub_probe "app-web-999\tdocker-init thrust\n"
+
+    assert_equal [ [ "web 1.1.1.1", :warn, "Thruster wraps web: worker signals go through `master: auto`; see Serving without Thruster" ] ], results
+  end
+
+  test "an init above the app server is named with it" do
+    stub_probe "app-web-999\ttini puma\n"
+
+    assert_equal [ [ "web 1.1.1.1", :ok, "PID 1 of app-web-999 is tini > puma: no Thruster in front of it" ] ], results
   end
 
   test "an app server at PID 1 with no HTTP_PORT passes" do
@@ -164,6 +178,6 @@ class DiagnosticsDoctorThrusterChecksTest < DiagnosticsTestCase
     end
 
     def stub_probe(output, host: "1.1.1.1")
-      stub_capture host, "/proc/1/comm", output
+      stub_capture host, "(THRUSTER_)?HTTP_PORT=", output
     end
 end

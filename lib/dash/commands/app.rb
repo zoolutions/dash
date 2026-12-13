@@ -273,15 +273,31 @@ class Dash::Commands::App < Dash::Commands::Base
   end
 
   # What `dash doctor` asks a host about Thruster, in one round trip: one running container
-  # of the role and the name of its PID 1, a tab between them, then that container's
-  # HTTP_PORT and THRUSTER_HTTP_PORT lines. The env is filtered on the host, so nothing
-  # else of it - the app's secrets live there - crosses SSH. An empty line when nothing
-  # runs, ACTIVE_CONTAINERS_UNREADABLE when docker could not list the containers.
+  # of the role and its process names from PID 1 down past any init (`docker run --init`,
+  # tini, dumb-init) to the first process that is not one, space-separated, a tab before
+  # them; then that container's HTTP_PORT and THRUSTER_HTTP_PORT lines. The env is filtered
+  # on the host, so nothing else of it - the app's secrets live there - crosses SSH. An
+  # empty line when nothing runs, ACTIVE_CONTAINERS_UNREADABLE when docker could not list
+  # the containers.
   def serving_probe
+    inits = Dash::Configuration::Role::Workers::INITS.map(&:shellescape).join("|")
+    names = shell([
+      "p=1; s=;",
+      "while true; do",
+      *process_name_of("$p"),
+      "s=\"${s:+$s }$n\";",
+      "case \"$n\" in #{inits}) ;; *) break;; esac;",
+      *oldest_child_of("$p"),
+      "if [ -z \"$c\" ]; then break; fi;",
+      "p=$c;",
+      "done;",
+      "echo \"$s\""
+    ])
+
     shell [
       "c=$(", "{", *active_containers, "||", :echo, ACTIVE_CONTAINERS_UNREADABLE, ";", "}", "| head -n 1);",
       "if [ -z \"$c\" ] || [ \"$c\" = #{ACTIVE_CONTAINERS_UNREADABLE} ]; then echo \"$c\"; exit 0; fi;",
-      "n=$(docker exec \"$c\"", *shell([ *process_name_of("1"), "echo \"$n\"" ]), "2>/dev/null < /dev/null);",
+      "n=$(docker exec \"$c\"", *names, "2>/dev/null < /dev/null);",
       "printf \"%s\\t%s\\n\" \"$c\" \"$n\";",
       "docker inspect --format \"{{range .Config.Env}}{{println .}}{{end}}\" \"$c\" 2>/dev/null | grep -E \"^(THRUSTER_)?HTTP_PORT=\" || true"
     ]
@@ -407,7 +423,8 @@ class Dash::Commands::App < Dash::Commands::Base
 
     # Sets `n` to the name of process `pid` (a PID or a shell variable) inside the
     # container: its comm, else the basename of its argv[0]. The one read #signal_master
-    # and #serving_probe share, so `master: auto` and `dash doctor` agree on a name.
+    # and #serving_probe share, so `master: auto` and `dash doctor` agree on a name, and
+    # both walk to the oldest child with #oldest_child_of.
     def process_name_of(pid)
       [
         "n=$(cat /proc/#{pid}/comm 2>/dev/null);",

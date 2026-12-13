@@ -2,7 +2,7 @@
 # sits in front of the app server in a way that undoes what dash does, from one running
 # container and one `sh -c` per host (Dash::Commands::App#serving_probe):
 #
-# - Thruster at PID 1 of a role dash signals or scales. Signals reach the app server only
+# - Thruster at PID 1 (or under an init at PID 1) of a role dash signals or scales. Signals reach the app server only
 #   past it (`master: auto`), and dash-proxy already compresses, caches and buffers in
 #   front of every container.
 # - Thruster listening on a port other than `proxy/app_port` (its HTTP_PORT, or 80 when
@@ -12,7 +12,7 @@
 class Dash::Diagnostics::Doctor::ThrusterChecks
   include SSHKit::DSL
 
-  NAMES = %w[ thrust thruster ]
+  NAMES = Dash::Configuration::Role::Workers::THRUSTER
   DEFAULT_HTTP_PORT = 80 # Thruster's own, when neither variable is set
   PORT_VARIABLES = %w[ THRUSTER_HTTP_PORT HTTP_PORT ] # the prefixed one wins, as in Thruster
   SEE = "see Serving without Thruster"
@@ -63,14 +63,15 @@ class Dash::Diagnostics::Doctor::ThrusterChecks
       return [ result(target, :warn, "could not list the containers of #{role} on #{host}, so Thruster was not looked for") ] if first == Dash::Commands::App::ACTIVE_CONTAINERS_UNREADABLE
       return [] if first.blank?
 
-      container, pid1 = first.split("\t", 2).map { |part| part.to_s.strip }
+      container, names = first.split("\t", 2)
+      processes = names.to_s.split
       env = env_lines.filter_map { |line| line.split("=", 2) if line.include?("=") }.to_h
-      thruster = NAMES.include?(pid1)
+      thruster = processes.any? { |name| NAMES.include?(name) }
 
       warnings = [ (wrap_warning(role) if thruster && wrapped?(role)), (port_warning(role, env, thruster) if role.running_proxy?) ].compact
       return warnings.map { |detail| result(target, :warn, detail) } if warnings.any?
 
-      [ result(target, :ok, ok_detail(role, container, pid1, thruster)) ]
+      [ result(target, :ok, ok_detail(role, container.strip, processes, thruster)) ]
     end
 
     def wrap_warning(role)
@@ -96,13 +97,13 @@ class Dash::Diagnostics::Doctor::ThrusterChecks
       end
     end
 
-    def ok_detail(role, container, pid1, thruster)
+    def ok_detail(role, container, processes, thruster)
       if thruster
-        "Thruster (PID 1 of #{container}) listens on app_port #{role.proxy.app_port}"
-      elsif pid1.blank?
+        "Thruster (#{processes.join(" > ")} in #{container}) listens on app_port #{role.proxy.app_port}"
+      elsif processes.empty?
         "could not read PID 1's name in #{container} (the image may lack sh), so Thruster was not looked for"
       else
-        "PID 1 of #{container} is #{pid1}: no Thruster in front of it"
+        "PID 1 of #{container} is #{processes.join(" > ")}: no Thruster in front of it"
       end
     end
 end

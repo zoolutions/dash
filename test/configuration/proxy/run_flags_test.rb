@@ -243,6 +243,13 @@ class ConfigurationProxyRunFlagsTest < ActiveSupport::TestCase
     assert_equal "proxy/run/buffering: disk_limit '-1' is not a size such as 2G or 512M", proxy_error("buffering" => { "disk_limit" => -1 })
   end
 
+  # 0 is "no limit" at the proxy, so a size that only rounds down to it would lift the cap.
+  test "a disk_limit under one byte is a config error, an explicit 0 is no limit" do
+    assert_equal "proxy/run/buffering: disk_limit '0.5' is under one byte - write 0 for no limit",
+      proxy_error("buffering" => { "disk_limit" => "0.5" })
+    assert proxy_config("buffering" => { "disk_limit" => "0" })
+  end
+
   test "a relative buffering dir is a config error" do
     assert_equal "proxy/run/buffering: dir 'spool' must be an absolute path inside the proxy container",
       proxy_error("buffering" => { "dir" => "spool" })

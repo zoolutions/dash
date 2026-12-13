@@ -17,19 +17,25 @@ class CommandsAppServingProbeTest < ActiveSupport::TestCase
     assert command.start_with?("sh -c 'c=$( { docker ps --filter label=service=app --filter label=destination= --filter label=role=web " \
       "--filter status=running --filter status=restarting --format \"{{.Names}}\" || echo --unreadable-- ; } | head -n 1);"), command
     assert_match "docker exec \"$c\" sh -c", command
-    assert_match "/proc/1/comm", command
-    assert_match "/proc/1/cmdline", command
+    assert_match "p=1; s=;", command
+    assert_match "/proc/$p/comm", command
+    assert_match "/proc/$p/cmdline", command
+    assert_match "case \"$n\" in tini|dumb-init|docker-init) ;; *) break;; esac;", command
+    assert_match "^PPid:[[:space:]]+$p$", command
     assert_match "docker inspect --format \"{{range .Config.Env}}{{println .}}{{end}}\" \"$c\" 2>/dev/null | grep -E \"^(THRUSTER_)?HTTP_PORT=\"", command
     assert_shell new_command.serving_probe
   end
 
-  # The same read `master: auto` makes before it signals, so the two cannot disagree on a name.
-  test "reads PID 1's name the way master: auto does" do
+  # The same reads `master: auto` makes before it signals, so the two cannot disagree on a
+  # name or a child.
+  test "reads process names and children the way master: auto does" do
     probe = new_command.serving_probe.join(" ")
     signal = new_command.signal_master("TTIN", container: "app-web-999").join(" ")
-    name_read = ->(command, pid) { command[/n=\$\(cat \/proc\/#{Regexp.escape(pid)}\/comm.*?fi;/] }
+    name_read = ->(command) { command[/n=\$\(cat \/proc\/\$p\/comm.*?fi;/] }
+    child_read = ->(command) { command[/c=; for q in .*?done;/] }
 
-    assert_equal name_read.(signal, "$p").gsub("$p", "1"), name_read.(probe, "1").gsub("'\\''", "'")
+    assert_equal name_read.(signal), name_read.(probe)
+    assert_equal child_read.(signal), child_read.(probe)
   end
 
   test "answers the container, PID 1's name and only the HTTP_PORT lines of its env" do

@@ -119,6 +119,15 @@ class ConfigurationProxyCompressTest < ActiveSupport::TestCase
     assert_equal "proxy/compress: unknown key: jiter", error.message
   end
 
+  # Checking the block's keys must not refuse the shapes compress_options already reads.
+  test "scalar encodings and content_types and a string min_length still load" do
+    options = deploy_options("encodings" => "gzip", "content_types" => "text/html", "min_length" => "1024")
+
+    assert_equal [ "gzip" ], Array(options[:compress])
+    assert_equal "text/html", options[:"compress-content-type"]
+    assert_equal "1024", options[:"compress-min-length"]
+  end
+
   test "a non-boolean disable_on_auth is a config error" do
     error = assert_raises(Dash::ConfigurationError) { configuration "compress" => { "enabled" => true, "disable_on_auth" => "yes" } }
 

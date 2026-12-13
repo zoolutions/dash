@@ -13,7 +13,9 @@ class Dash::Configuration::Role::Workers
   # `master: auto` reads the name of PID 1 inside the container at signal time and, while
   # it is one of these, goes down to its oldest child (`docker run --init` puts docker-init
   # above Thruster above Puma).
-  SUPERVISORS = %w[ thrust thruster tini dumb-init docker-init ]
+  THRUSTER = %w[ thrust thruster ]
+  INITS = %w[ tini dumb-init docker-init ]
+  SUPERVISORS = THRUSTER + INITS
 
   DEFAULT_SIGNALS = { "up" => "TTIN", "down" => "TTOU" }
   UNCATCHABLE_SIGNALS = %w[ KILL STOP ]
