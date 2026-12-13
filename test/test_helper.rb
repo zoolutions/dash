@@ -36,10 +36,16 @@ end
 
 # Ensure local commands use the printer backend too.
 # See https://github.com/capistrano/sshkit/blob/master/lib/sshkit/dsl.rb#L9
+#
+# SSHKit names the local host's user from $USER, $LOGNAME or $USERNAME, and the
+# CLI tests expect "as <user>@localhost". A container job sets none of them, so
+# name one when the environment doesn't.
 module SSHKit
   module DSL
     def run_locally(&block)
-      SSHKit::Backend::Printer.new(SSHKit::Host.new(:local), &block).run
+      host = SSHKit::Host.new(:local)
+      host.user ||= "dash"
+      SSHKit::Backend::Printer.new(host, &block).run
     end
   end
 end
