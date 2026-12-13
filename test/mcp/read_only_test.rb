@@ -5,7 +5,13 @@ require_relative "../autoscale/signal/fakes"
 # must match a known read-only shape. A new tool, or a diagnostic that grows a new
 # command, fails here until the shape is reviewed and added.
 class McpReadOnlyTest < McpTestCase
+  # doctor: one container's PID 1 name and its HTTP_PORT lines (Dash::Commands::App#serving_probe).
+  SERVING_PROBE = Regexp.new("\\A#{Regexp.escape(<<~'PROBE'.chomp).sub("FILTERS", "( --filter \\S+)+")}\\z")
+    sh -c 'c=$( { docker psFILTERS --format "{{.Names}}" || echo --unreadable-- ; } | head -n 1); if [ -z "$c" ] || [ "$c" = --unreadable-- ]; then echo "$c"; exit 0; fi; n=$(docker exec "$c" sh -c '\''n=$(cat /proc/1/comm 2>/dev/null); if [ -z "$n" ]; then n=$(tr "\000" "\n" < /proc/1/cmdline 2>/dev/null | head -n 1); n=${n##*/}; fi; echo "$n"'\'' 2>/dev/null < /dev/null); printf "%s\t%s\n" "$c" "$n"; docker inspect --format "{{range .Config.Env}}{{println .}}{{end}}" "$c" 2>/dev/null | grep -E "^(THRUSTER_)?HTTP_PORT=" || true'
+  PROBE
+
   READ_ONLY_CAPTURES = [
+    SERVING_PROBE,
     /\Adocker ps --all --filter label=service=\S+ --format '\{\{json \.\}\}'\z/,                                     # accessory containers
     /\Adocker logs \S+ +( --since [\w:.+-]+ +)? --tail \d+ --timestamps 2>&1\z/,                                       # accessory logs
     /\Adocker container ls --all( --filter \S+)+ --format '\{\{json \.\}\}\{\{"\\t"\}\}\{\{json \(\.Label "role"\)\}\}'\z/,                        # containers
