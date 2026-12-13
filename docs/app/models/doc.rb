@@ -44,6 +44,7 @@ class Doc
   page "SAN batching & wildcards", group: "Proxy", slug: "certificates", view: "Certificates"
   page "Response caching",         group: "Proxy", slug: "caching", view: "Caching"
   page "Traffic shaping",          group: "Proxy", slug: "traffic-shaping", view: "TrafficShaping"
+  page "Serving without Thruster", group: "Proxy", slug: "serving-without-thruster", view: "ServingWithoutThruster"
 
   # Configuration — generated from lib/dash/configuration/docs/*.yml
   page "deploy.yml",       group: "Configuration", slug: "configuration", view: "Config::Configuration"

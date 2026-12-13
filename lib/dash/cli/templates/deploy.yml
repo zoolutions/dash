@@ -20,8 +20,10 @@ servers:
 proxy:
   ssl: true
   host: app.example.com
-  # Proxy connects to your container on port 80 by default.
-  # app_port: 3000
+  # Puma's port; no Thruster needed (the proxy connects on port 80 when unset).
+  app_port: 3000
+  # zstd, br and gzip, with dash-proxy's BREACH padding on.
+  compress: true
 
 # Credentials for your image host.
 registry:

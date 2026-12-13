@@ -19,6 +19,7 @@ ssh:
 proxy:
   host: <%= ENV["DEPLOY_DOMAIN"] %>
   app_port: 3000
+  compress: true
   ssl: false
   healthcheck:
     path: /up
