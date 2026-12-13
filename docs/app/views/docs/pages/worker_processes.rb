@@ -256,9 +256,10 @@ class Views::Docs::Pages::WorkerProcesses < DocsUI::Page
         host's clock) and Puma runs in cluster mode, dash:
 
         - counts the **booted** workers, so `dash scale status`, its `--json`, the
-          MCP `scale_status` tool and the autoscaler's worker ladder see what
-          serves, not what was forked. While Puma is mid-change (booted is not
-          its target), the ladder holds that tick rather than step from either;
+          MCP `scale_status` tool see what serves, not what was forked. The
+          autoscaler's worker ladder steps from Puma's worker target, the count
+          the signals move, so a step taken while a worker boots or exits is
+          never applied twice;
         - sends `dash scale workers` signals by Puma's own worker target, so a
           worker still booting or exiting is never signalled twice, and waits until
           Puma has the count booted. A worker that boots the app itself (no

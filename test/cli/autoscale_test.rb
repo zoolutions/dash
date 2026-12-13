@@ -244,8 +244,8 @@ class CliAutoscaleTest < CliTestCase
 
     assert_match "web: hold 1 -> 1 (missing_data)", output
     assert_match "  workers on 1.1.1.1: 2, 3 per container (base 2, ceiling 5, room for 3 more)", output
-    assert_match "  workers on 1.1.1.2: could not be read (a worker count, the CPUs or the memory) or Puma is mid-change, so the role holds", output
-    assert_match "  workers on 1.1.1.3: could not be read (a worker count, the CPUs or the memory) or Puma is mid-change, so the role holds", output
+    assert_match "  workers on 1.1.1.2: could not be read (a worker count, the CPUs or the memory), so the role holds", output
+    assert_match "  workers on 1.1.1.3: could not be read (a worker count, the CPUs or the memory), so the role holds", output
     assert_no_match "base ,", output
     assert_match "  workers_step: 1", output
   end

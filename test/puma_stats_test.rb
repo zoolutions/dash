@@ -81,8 +81,20 @@ class PumaStatsTest < ActiveSupport::TestCase
   test "a count that is not a whole number, or bytes that are not UTF-8, read as an invalid file" do
     assert_raises(Dash::PumaStats::Error) { Dash::PumaStats.parse(JSON.generate(fixture(:cluster).merge("workers_target" => "3")), now: WRITTEN_AT) }
 
-    reading = Dash::PumaStats.capture("#{WRITTEN_AT}\napp-web-999\t{\"schema\":1,\"at\":\"\xff\"}\n".dup.force_encoding("UTF-8"))["app-web-999"]
-    assert_equal "invalid", reading.state
+    garbage = Dash::PumaStats.capture("#{WRITTEN_AT}\napp-web-999\t\xff\xfe\x00garbage\n".b)["app-web-999"]
+    assert_equal "invalid", garbage.state
+
+    inside = JSON.generate(fixture(:cluster).merge("puma" => "8.2.0-\xff".b.force_encoding("UTF-8").scrub)).sub("\uFFFD", "\xff".b.force_encoding("UTF-8")).b
+    reading = Dash::PumaStats.capture("#{WRITTEN_AT}\napp-web-999\t".b + inside + "\n".b)["app-web-999"]
+    assert_equal "fresh", reading.state
+    assert JSON.generate(reading.stats.to_h), "a bad byte inside a string must not break --json"
+  end
+
+  test "a pss or shutdown of the wrong type is left out rather than raised" do
+    stats = Dash::PumaStats.parse(JSON.generate(fixture(:cluster).merge("shutdown" => "30", "workers" => [ fixture(:cluster)["workers"].first.merge("pss_bytes" => "big") ])), now: WRITTEN_AT)
+
+    assert_nil stats.shutdown_budget
+    assert_nil stats.max_worker_pss
   end
 
   test "capture is nil when the containers could not be listed, and empty when none run" do

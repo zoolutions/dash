@@ -82,7 +82,7 @@ class AutoscalePolicyWorkersTest < ActiveSupport::TestCase
     decision = above(current: 2, workers: { "1.1.1.3" => host(nil), "10.0.0.22" => host([ 2, 0 ]) })
 
     assert_equal [ "hold", [ "missing_data" ] ], [ decision.action, decision.reasons ]
-    assert_equal "the workers of payments on 1.1.1.3, 10.0.0.22 could not be read (a worker count, the CPUs or the memory), or Puma is still booting or stopping one", decision.error
+    assert_equal "the workers of payments on 1.1.1.3, 10.0.0.22 could not be read (a worker count, the CPUs or the memory)", decision.error
   end
 
   test "no worker reading at all holds with missing_data too" do

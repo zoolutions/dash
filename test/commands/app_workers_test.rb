@@ -156,7 +156,7 @@ class CommandsAppWorkersTest < ActiveSupport::TestCase
   end
 
   test "split_puma_stats parts a capture at the marker, and replaces bytes that are not UTF-8" do
-    before, after = Dash::Commands::App.split_puma_stats("a\n#{Dash::Commands::App::PUMA_STATS_MARKER}\n1000\nc\t\xff\n".dup.force_encoding("UTF-8"))
+    before, after = Dash::Commands::App.split_puma_stats("a\n#{Dash::Commands::App::PUMA_STATS_MARKER}\n1000\nc\t\xff\n".b)
 
     assert_equal [ "a\n", "1000\nc\t\uFFFD\n" ], [ before, after ]
     assert_equal [ "no marker", "" ], Dash::Commands::App.split_puma_stats("no marker")

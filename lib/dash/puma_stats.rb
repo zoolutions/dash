@@ -56,7 +56,7 @@ class Dash::PumaStats
   # `date +%s`, then `<container>\t<json or nothing>` per running container. Nil when the
   # running containers could not be listed.
   def self.capture(output)
-    clock, *lines = output.to_s.scrub.lines.map(&:chomp)
+    clock, *lines = output.to_s.dup.force_encoding(Encoding::UTF_8).scrub.lines.map(&:chomp)
     return if lines.any? { |line| line.strip == UNREADABLE }
 
     now = Integer(clock.to_s.strip, 10, exception: false)
@@ -111,7 +111,8 @@ class Dash::PumaStats
   # Seconds Puma waits for a worker to stop before it kills it; nil in single mode, which
   # has no workers to wait for.
   def shutdown_budget
-    @data.dig("shutdown", "worker_shutdown_timeout") if cluster?
+    budget = @data["shutdown"]["worker_shutdown_timeout"] if cluster? && @data["shutdown"].is_a?(Hash)
+    budget if budget.is_a?(Numeric)
   end
 
   def workers
@@ -138,7 +139,7 @@ class Dash::PumaStats
   # The largest PSS of any worker, the ones booting or shutting down included: what one
   # worker can really cost. Nil where /proc could not be read.
   def max_worker_pss
-    @data["workers"].filter_map { |worker| worker["pss_bytes"] }.max
+    @data["workers"].map { |worker| worker["pss_bytes"] }.grep(Integer).max
   end
 
   def to_h
