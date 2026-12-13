@@ -103,7 +103,10 @@ class TaktDevcontainerTest < ActiveSupport::TestCase
   # put; the job would pass in the wrong directory again.
   test "the root cd fails outside a git checkout instead of staying put" do
     Dir.mktmpdir do |dir|
-      assert_not system("sh", "-c", "#{ROOT_CD} && true", chdir: dir, err: File::NULL)
+      # Nothing from the caller may point git back at a checkout.
+      env = { "GIT_DIR" => nil, "GIT_WORK_TREE" => nil, "GIT_CEILING_DIRECTORIES" => File.dirname(dir) }
+
+      assert_not system(env, "sh", "-c", "#{ROOT_CD} && true", chdir: dir, err: File::NULL)
     end
   end
 end
