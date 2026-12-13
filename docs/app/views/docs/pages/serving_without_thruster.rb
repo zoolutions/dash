@@ -49,11 +49,11 @@ class Views::Docs::Pages::ServingWithoutThruster < DocsUI::Page
         | Thruster | dash | Notes |
         |---|---|---|
         | `TLS_DOMAIN` | `proxy/ssl: true` with `proxy/host` | dash-proxy provisions the certificate |
-        | `HTTP_PORT`, `TARGET_PORT` | not needed | dash-proxy routes to `proxy/app_port`: Puma's port, 3000 by default |
+        | `HTTP_PORT`, `TARGET_PORT` | not needed | dash-proxy routes to `proxy/app_port`, which defaults to 80: set it to Puma's port (3000 unless `PORT` says otherwise) |
         | `HTTPS_PORT` | `proxy/run/https_port` | |
-        | `H2C_ENABLED` | not needed | HTTP/2 to clients over TLS; `proxy/run/http3` adds HTTP/3 |
+        | `H2C_ENABLED` | not needed | that is cleartext HTTP/2 into Thruster; dash-proxy speaks HTTP/2 to clients over TLS, and HTTP/3 with `proxy/run/http3` |
         | `GZIP_COMPRESSION_ENABLED` | `proxy/compress: true` | zstd, br and gzip, best ratio first |
-        | `GZIP_COMPRESSION_JITTER` | `proxy/compress/jitter` | on at 32 bytes with compression; 0 turns it off |
+        | `GZIP_COMPRESSION_JITTER` | `proxy/compress/jitter` | on at 32 bytes with compression; 0 turns it off. It slows BREACH down, it does not stop it |
         | `GZIP_COMPRESSION_DISABLE_ON_AUTH` | `proxy/compress/disable_on_auth` | |
         | the cache (on by default) | `proxy/cache/enabled` | off until you turn it on |
         | `CACHE_SIZE` | `proxy/run/cache/memory_size` | |
@@ -157,8 +157,9 @@ class Views::Docs::Pages::ServingWithoutThruster < DocsUI::Page
         - Thruster (`thrust` or `thruster`) fronts the app server of a role with `workers:` or
           a `scale:` block. Under `master: pid1` it says so: that sends the
           signals to Thruster, which does not pass them on.
-        - Thruster listens on a port other than `proxy/app_port`: its
-          `HTTP_PORT`, or 80 when it is not set. dash-proxy then routes past it.
+        - On a proxied role, Thruster listens on a port other than
+          `proxy/app_port`: its `THRUSTER_HTTP_PORT` or `HTTP_PORT` (the prefixed
+          one wins), or 80 when neither is set. dash-proxy then routes past it.
 
         A host running nothing of the role says nothing.
       MD

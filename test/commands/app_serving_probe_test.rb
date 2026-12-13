@@ -34,6 +34,8 @@ class CommandsAppServingProbeTest < ActiveSupport::TestCase
     name_read = ->(command) { command[/n=\$\(cat \/proc\/\$p\/comm.*?fi;/] }
     child_read = ->(command) { command[/c=; for q in .*?done;/] }
 
+    assert name_read.(probe), "no process-name read in the probe"
+    assert child_read.(probe), "no child read in the probe"
     assert_equal name_read.(signal), name_read.(probe)
     assert_equal child_read.(signal), child_read.(probe)
   end
@@ -57,7 +59,56 @@ class CommandsAppServingProbeTest < ActiveSupport::TestCase
     assert_equal "--unreadable--\n", run_with_fake_docker(containers: nil)
   end
 
+  # The in-container walk, run for real against a fake /proc: names from PID 1 down past
+  # every init, by the oldest child, stopping at the first process that is not one.
+  test "the walk goes down past an init to the first other process, by the oldest child" do
+    procs = { 1 => [ "docker-init", 0 ], 7 => [ "thrust", 1 ], 12 => [ "sh", 1 ], 9 => [ "puma", 7 ] }
+
+    assert_equal "app-web-999\tdocker-init thrust\n", run_walk(procs)
+  end
+
+  test "the walk steps through several inits" do
+    assert_equal "app-web-999\ttini dumb-init puma\n", run_walk({ 1 => [ "tini", 0 ], 4 => [ "dumb-init", 1 ], 6 => [ "puma", 4 ] })
+  end
+
+  test "an app server at PID 1 stops the walk at once" do
+    assert_equal "app-web-999\tpuma\n", run_walk({ 1 => [ "puma", 0 ], 3 => [ "ruby", 1 ] })
+  end
+
+  test "an empty comm falls back to the basename of argv[0]" do
+    assert_equal "app-web-999\tthrust\n", run_walk({ 1 => [ "", 0, "/usr/local/bin/thrust\0./bin/rails\0server\0" ] })
+  end
+
+  test "an init without children answers its own name" do
+    assert_equal "app-web-999\ttini\n", run_walk({ 1 => [ "tini", 0 ] })
+  end
+
   private
+    # { pid => [ comm, ppid, cmdline ] } as files under a temp dir that stands in for the
+    # container's /proc; `docker exec <c>` runs its command here, against that dir.
+    def run_walk(procs)
+      Dir.mktmpdir do |dir|
+        proc_dir = File.join(dir, "proc")
+        procs.each do |pid, (comm, ppid, cmdline)|
+          FileUtils.mkdir_p File.join(proc_dir, pid.to_s)
+          File.write File.join(proc_dir, pid.to_s, "comm"), comm.empty? ? "" : "#{comm}\n"
+          File.write File.join(proc_dir, pid.to_s, "status"), "Name:\t#{comm}\nPPid:\t#{ppid}\n"
+          File.write File.join(proc_dir, pid.to_s, "cmdline"), cmdline || "#{comm}\0"
+        end
+        File.write(File.join(dir, "containers"), "app-web-999\n")
+        fake File.join(dir, "docker"), <<~SH
+          case "$1" in
+            ps) cat "#{dir}/containers" ;;
+            exec) shift 2; exec "$@" ;;
+            inspect) ;;
+          esac
+        SH
+
+        *, script = Shellwords.split(SSHKit::Command.new(*new_command.serving_probe).to_command)
+        IO.popen({ "PATH" => "#{dir}:#{ENV["PATH"]}" }, [ "sh", "-c", script.gsub("/proc", proc_dir) ], &:read)
+      end
+    end
+
     def assert_shell(command)
       *env, shell, flag, script = Shellwords.split(SSHKit::Command.new(*command).to_command)
       assert_equal [ "sh", "-c" ], [ shell, flag ]

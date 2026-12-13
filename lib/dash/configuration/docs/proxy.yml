@@ -653,7 +653,9 @@ proxy:
   # Two guards against BREACH, where the compressed length of a page that
   # reflects input next to a secret (a CSRF token, a session value) gives the
   # secret away. `jitter` pads each compressed response with 0 to that many
-  # random bytes, so its length stops matching its content; it is on with
+  # random bytes, so its length no longer tracks its content byte for byte. That
+  # makes the attack slower, not impossible: enough repeated requests average the
+  # noise out, which is what `disable_on_auth` is for. Jitter is on with
   # compression, at the proxy's default of 32, and runs from 0 (off) to 256. The
   # padding sits where every decoder skips it. `disable_on_auth: true` leaves a
   # response uncompressed when its request carries `Cookie`, `Authorization` or

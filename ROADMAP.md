@@ -72,7 +72,7 @@ Pattern language imported from pgbus (mhenrixon/pgbus issues):
 | Header rules — request/response add/remove/set (CORS, HSTS, CSP presets) | rejected upstream kamal-proxy#62/#25; 4/4 proxies | S | both |
 | Weighted canary split (`--target=b;weight=5`) extending the round-robin LB | kamal#941, kamal-proxy#8; 4/4 proxies | M | both |
 | Redirect/rewrite rules (www→apex beyond canonical-host, SPA rewrites) | kamal-proxy#35; kamal discussions #1214, #97 | S-M | both |
-| Compression (gzip/zstd/brotli) | rejected upstream kamal-proxy#19 | S | proxy + gem toggle |
+| ~~Compression (gzip/zstd/brotli)~~ shipped: `proxy/compress`, with BREACH jitter and disable-on-auth (#228) | rejected upstream kamal-proxy#19 | S | proxy + gem toggle |
 | Scale-to-zero (idle stop, wake on request) | port kamal-proxy#197 | M | both — gauge demand first |
 | Observability batch — access-log format selection, OTel traceparent, metrics path excludes | weak individual demand — bundle | S each | proxy |
 

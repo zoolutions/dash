@@ -150,7 +150,7 @@ module Dash::Utils
     return value if value.is_a?(Integer) && value >= 0
 
     match = SIZE.match(value.to_s.strip) or return
-    (match[1].to_f * SIZE_UNITS.fetch(match[2].upcase)).to_i
+    (Rational(match[1]) * SIZE_UNITS.fetch(match[2].upcase)).to_i
   end
 
   # buildx reports decimal units, so dash does too — an operator comparing a report row

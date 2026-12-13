@@ -82,4 +82,21 @@ class UtilsTest < ActiveSupport::TestCase
     assert_equal "500ms", Dash::Utils.seconds_duration("500ms")
     assert_equal "-1s", Dash::Utils.seconds_duration("-1s")
   end
+
+  test "size_in_bytes reads byte counts and binary units, nil for anything else" do
+    assert_equal 1_000, Dash::Utils.size_in_bytes(1_000)
+    assert_equal 2 * 1024**3, Dash::Utils.size_in_bytes("2G")
+    assert_equal 1536 * 1024**2, Dash::Utils.size_in_bytes("1.5GB")
+    assert_equal 900 * 1024**2, Dash::Utils.size_in_bytes(" 900m ")
+    assert_nil Dash::Utils.size_in_bytes(-1)
+    assert_nil Dash::Utils.size_in_bytes("lots")
+  end
+
+  # A Float overflows to Infinity on a long enough number, and Infinity.to_i raises.
+  test "size_in_bytes is exact for numbers too long for a Float" do
+    digits = "9" * 400
+
+    assert_equal Integer(digits), Dash::Utils.size_in_bytes(digits)
+    assert_equal 9_007_199_254_740_993, Dash::Utils.size_in_bytes("9007199254740993")
+  end
 end

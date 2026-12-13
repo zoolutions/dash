@@ -130,7 +130,7 @@ proxy:
     burst: 20
     exempt:
       - 10.0.0.0/8
-  # The block form, so all three flags are emitted. The `compress: true`
+  # The block form, so every compress flag is emitted. The `compress: true`
   # shorthand is covered in test/configuration/proxy/compress_test.rb.
   compress:
     encodings:
