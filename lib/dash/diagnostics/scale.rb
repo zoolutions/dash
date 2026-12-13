@@ -2,7 +2,9 @@
 # replica's slot, version and docker status - one `docker ps` per host. A host that cannot
 # be read is listed under the role's `unread` rather than shown as running nothing.
 #
-# A role with `workers:` adds each replica's live worker count and, per host, the count a
+# A role with `workers:` adds each replica's live worker count (Puma's booted workers from
+# a fresh dash-puma stats file, else the processes `docker top` counts), what that file says
+# of its threads, backlog and largest worker PSS (null without one) and, per host, the count a
 # deploy would boot there with the CPUs, memory and fit it was worked out from, and how many
 # more workers its free memory holds now - one more round trip per host, for those roles only.
 #
@@ -46,12 +48,20 @@ class Dash::Diagnostics::Scale < Dash::Diagnostics::Base
       replicas = self.class.replicas(role, backend.capture_with_info(*DASH.app(role: role, host: host).replica_status))
       return { replicas: replicas } unless role.workers
 
-      snapshot = Dash::Cli::App::WorkerPlan.snapshot(backend, role, host)
-      replicas.each { |replica| replica[:workers] = snapshot.counts&.[](role.replica_name(replica[:replica], replica[:version])) }
+      snapshot = Dash::Cli::App::WorkerPlan.snapshot(backend, role, host, puma: true)
+      replicas.each do |replica|
+        name = role.replica_name(replica[:replica], replica[:version])
+        replica.merge!(workers: snapshot.live(name), **puma_columns(snapshot.puma[name]&.fresh))
+      end
       plan = Dash::Cli::App::WorkerPlan.new(role, host, replicas: role.replicas.clamp(replicas.size), recorded: snapshot.recorded, stats: snapshot.stats)
 
       { replicas: replicas, workers: { target: plan.count, source: plan.source, recorded: plan.recorded, computed: plan.computed, fit: plan.fit, cpus: plan.cpus, memory_bytes: plan.mem_total,
         growth_room: plan.growth_room } }
+    end
+
+    # What a fresh dash-puma file adds to a replica, every key null without one.
+    def puma_columns(stats)
+      { booted: stats&.booted_workers, busy: stats&.busy_threads, max: stats&.max_threads, backlog: stats&.backlog, pss_max: stats&.max_worker_pss }
     end
 
     def workers_status(role, read)

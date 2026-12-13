@@ -87,7 +87,41 @@ class CliAppWorkerPlanTest < ActiveSupport::TestCase
     assert_not plan.memory_unreadable?
   end
 
+  test "a fresh cluster file gives the booted workers as live and Puma's target as what signals move" do
+    snapshot = snapshot_with(puma: { "app-web-1" => reading(booted: 2, target: 3), "app-web-2" => reading(booted: 3, target: 3, age: 31),
+      "app-web-3" => reading(booted: 1, target: 1, mode: "single") })
+
+    assert_equal [ 2, 3 ], [ snapshot.live("app-web-1"), snapshot.signalled("app-web-1") ]
+    assert_equal [ 4, 4 ], [ snapshot.live("app-web-2"), snapshot.signalled("app-web-2") ], "a stale file counts as none"
+    assert_equal [ 0, 0 ], [ snapshot.live("app-web-3"), snapshot.signalled("app-web-3") ], "a single-mode server has no workers to signal"
+    assert_equal [ 5, 5 ], [ snapshot.live("app-web-4"), snapshot.signalled("app-web-4") ]
+    assert_nil snapshot.live("app-web-5")
+  end
+
+  test "containers that could not be listed have no live count, whatever the files say" do
+    snapshot = Dash::Cli::App::WorkerPlan::Snapshot.new(recorded: nil, counts: nil, stats: {}, puma: { "app-web-1" => reading(booted: 2, target: 3) })
+
+    assert_nil snapshot.live("app-web-1")
+    assert_nil snapshot.signalled("app-web-1")
+  end
+
+  test "a snapshot without dash-puma readings counts process titles" do
+    snapshot = Dash::Cli::App::WorkerPlan::Snapshot.new(recorded: nil, counts: { "app-web-1" => 2 }, stats: {})
+
+    assert_equal({}, snapshot.puma)
+    assert_equal 2, snapshot.live("app-web-1")
+  end
+
   private
+    def snapshot_with(puma:)
+      Dash::Cli::App::WorkerPlan::Snapshot.new(recorded: nil, counts: { "app-web-1" => 4, "app-web-2" => 4, "app-web-3" => 0, "app-web-4" => 5 }, stats: {}, puma: puma)
+    end
+
+    def reading(booted:, target:, mode: "cluster", age: 1)
+      json = JSON.generate(schema: 1, at: "2026-12-12T10:00:00Z", mode: mode, workers_target: target, booted_workers: booted, workers: [])
+      Dash::PumaStats::Reading.new(stats: Dash::PumaStats.parse(json, now: Time.utc(2026, 12, 12, 10).to_i + age), error: nil)
+    end
+
     def plan(cpus:, total:, recorded: nil, available: total, requested: nil)
       Dash::Cli::App::WorkerPlan.new(@web, "1.1.1.1", replicas: 1, recorded: recorded, requested: requested,
         stats: { cpus: cpus, memory: { total_bytes: total, available_bytes: available } })

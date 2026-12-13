@@ -30,7 +30,7 @@ class Dash::Cli::Scale::WorkersPreflight
       role = self.role
 
       cli.on_hosts(hosts) do |host|
-        snapshot = Dash::Cli::App::WorkerPlan.snapshot(self, role, host)
+        snapshot = Dash::Cli::App::WorkerPlan.snapshot(self, role, host, puma: true)
         mutex.synchronize { snapshots[host.to_s] = snapshot }
       end
 
@@ -41,12 +41,15 @@ class Dash::Cli::Scale::WorkersPreflight
       raise Dash::Cli::BootError, "Could not list the containers of #{role} on #{host}, so their workers cannot be counted" if snapshot.counts.nil?
 
       plan = Dash::Cli::App::WorkerPlan.new(role, host, replicas: containers.size, stats: snapshot.stats, requested: count)
-      role.workers.signals? ? plan.check_growth!(added(containers, snapshot.counts)) : plan.check_memory!
+      role.workers.signals? ? plan.check_growth!(added(containers, snapshot)) : plan.check_memory!
     end
 
-    # The workers the signals add on a host: an uncountable container is re-booted instead,
-    # with its own preflight.
-    def added(containers, live)
-      containers.sum { |container| live[container].to_i.positive? ? [ count - live[container], 0 ].max : 0 }
+    # The workers the signals add on a host, counted the way WorkersSignal counts what they
+    # change: an uncountable container is re-booted instead, with its own preflight.
+    def added(containers, snapshot)
+      containers.sum do |container|
+        current = snapshot.signalled(container).to_i
+        current.positive? ? [ count - current, 0 ].max : 0
+      end
     end
 end

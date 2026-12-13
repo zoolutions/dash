@@ -28,6 +28,30 @@ class CliScaleWorkersTest < CliTestCase
     end
   end
 
+  test "with dash-puma, workers signals the difference from Puma's target, not from the processes still running" do
+    stub_running "1.1.1.1" => [ "app-web-123" ]
+    stub_processes "1.1.1.1", { "app-web-123" => 4 }, puma: { "app-web-123" => [ 3, 3 ] }
+    stub_wait "app-web-123", reached: 4
+
+    run_command("workers", "web", "4").tap do |output|
+      assert_equal 1, signals_sent(output, "TTIN", "app-web-123"), "a worker shutting down is a process, not one of Puma's: #{output}"
+      assert_match "app-web-123 on 1.1.1.1: 3 → 4 workers", output
+    end
+  end
+
+  test "with dash-puma, a container already targeting the count sends nothing and waits for its booting worker" do
+    stub_running "1.1.1.1" => [ "app-web-123" ]
+    stub_processes "1.1.1.1", { "app-web-123" => 3 }, puma: { "app-web-123" => [ 2, 3 ] }
+    stub_wait "app-web-123", reached: 2
+    stub_web_boot_state
+
+    run_command("workers", "web", "3").tap do |output|
+      assert_equal 0, signals_sent(output, "TTIN", "app-web-123"), output
+      assert_equal 0, signals_sent(output, "TTOU", "app-web-123"), output
+      assert_match "app-web-123 on 1.1.1.1 runs 2 workers 30s later, not 3", output
+    end
+  end
+
   test "workers signals down once per surplus worker" do
     stub_running "1.1.1.1" => [ "app-web-123" ]
     stub_processes "1.1.1.1", { "app-web-123" => 3 }
@@ -572,15 +596,20 @@ class CliScaleWorkersTest < CliTestCase
     end
 
     # A #worker_snapshot capture: the recorded count, each container's processes, the host's stats.
-    def stub_processes(host, counts, pattern: "cluster worker", recorded: nil, total_gib: nil, available_gib: total_gib)
+    # `puma` is { container => [ booted, target ] } of a fresh dash-puma file, after the marker.
+    def stub_processes(host, counts, pattern: "cluster worker", recorded: nil, total_gib: nil, available_gib: total_gib, puma: {})
       output = counts.map do |name, count|
         "#{MARKER} #{name}\nPID COMMAND\n1 master\n#{(1..count).map { |n| "#{n + 1} #{pattern} #{n}" }.join("\n")}"
       end.join("\n")
       meminfo = total_gib ? "MemTotal: #{total_gib * GIB_KB} kB\nMemAvailable: #{available_gib * GIB_KB} kB" : ""
+      files = puma.map do |name, (booted, target)|
+        "#{name}\t#{JSON.generate(schema: 1, at: "2026-12-12T10:00:00Z", mode: "cluster", workers_target: target, booted_workers: booted, workers: [])}\n"
+      end.join
+      readings = "\n#{Dash::Commands::App::PUMA_STATS_MARKER}\n#{Time.utc(2026, 12, 12, 10).to_i + 1}\n#{files}" if puma.any?
 
       SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
         .with { |*args| SSHKit::Backend.current.host.to_s == host && args.join(" ").include?("docker top \"$name\"") }
-        .returns([ recorded.to_s, output, "0.1 0.1 0.1 1/1 1", "4", meminfo, "", "", "1.0 1.0" ].join("\n#{SEPARATOR}\n"))
+        .returns([ recorded.to_s, output, "0.1 0.1 0.1 1/1 1", "4", meminfo, "", "", "1.0 1.0" ].join("\n#{SEPARATOR}\n") + readings.to_s)
     end
 
     def stub_wait(container, reached:)

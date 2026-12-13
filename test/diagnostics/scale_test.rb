@@ -52,6 +52,24 @@ class DiagnosticsScaleTest < DiagnosticsTestCase
     assert_equal({ role: "payments", error: "Could not read the payments pool: down" }, payments)
   end
 
+  test "a role with workers counts booted workers from a fresh dash-puma file, and process titles without one" do
+    configure :deploy_with_workers
+    marker, separator = Dash::Commands::App::WORKER_CONTAINER_MARKER, Dash::Commands::Base::SECTION_SEPARATOR
+    stub_capture "1.1.1.2", "{{.Names}}\\t{{.Status}}", "app-jobs-999\tUp 2 hours\napp-jobs.2-999\tUp 1 hour\n"
+    processes = "#{marker} app-jobs-999\nPID COMMAND\n1 puma\n2 job worker 0\n3 job worker 1\n4 job worker 2\n#{marker} app-jobs.2-999\nPID COMMAND\n1 puma\n2 job worker 0\n"
+    booting = File.read(File.expand_path("../fixtures/puma_stats/cluster_booting.json", __dir__)).strip
+    puma = "1797069604\napp-jobs-999\t#{booting}\napp-jobs.2-999\t\n"
+    stub_capture "1.1.1.2", "docker top \"$name\"", [ "", processes, "0.1 0.1 0.1 1/1 1", "8", "", "", "", "1.0" ].join("\n#{separator}\n") +
+      "\n#{Dash::Commands::App::PUMA_STATS_MARKER}\n#{puma}"
+
+    jobs = Dash::Diagnostics::Scale.new(roles: [ DASH.config.role(:jobs) ]).to_h[:roles].first
+
+    assert_equal [
+      { replica: 1, version: "999", status: "Up 2 hours", workers: 1, booted: 1, busy: 5, max: 5, backlog: 2, pss_max: 410000000 },
+      { replica: 2, version: "999", status: "Up 1 hour", workers: 1, booted: nil, busy: nil, max: nil, backlog: nil, pss_max: nil }
+    ], jobs[:hosts]["1.1.1.2"]
+  end
+
   test "keeps to the hosts in scope" do
     DASH.specific_hosts = [ "1.1.1.2" ]
     stub_capture "1.1.1.2", "{{.Names}}\\t{{.Status}}", ""
