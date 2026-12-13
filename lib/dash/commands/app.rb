@@ -219,8 +219,7 @@ class Dash::Commands::App < Dash::Commands::Base
       docker :exec, container, *shell([
         "p=1;",
         "while true; do",
-        "n=$(cat /proc/$p/comm 2>/dev/null);",
-        "if [ -z \"$n\" ]; then n=$(tr \"\\000\" \"\\n\" < /proc/$p/cmdline 2>/dev/null | head -n 1); n=${n##*/}; fi;",
+        *process_name_of("$p"),
         "case \"$n\" in #{Dash::Configuration::Role::Workers::SUPERVISORS.map(&:shellescape).join("|")}) ;; *) break;; esac;",
         oldest_child_of("$p"),
         "if [ -z \"$c\" ]; then echo \"no child of $n (PID $p) to signal\" 1>&2; exit 1; fi;",
@@ -270,6 +269,21 @@ class Dash::Commands::App < Dash::Commands::Base
           :if, :"[", "\"$name\"", "=", ACTIVE_CONTAINERS_UNREADABLE, "];", :then, :echo, "\"$name\";",
           :else, :printf, "\"%s\\t%s\\n\"", "\"$name\"", "\"$(docker exec \"$name\" cat #{puma_paths.first.shellescape} 2>/dev/null < /dev/null | tr -d \"\\n\")\";",
           "fi;", :done ])
+    ]
+  end
+
+  # What `dash doctor` asks a host about Thruster, in one round trip: one running container
+  # of the role and the name of its PID 1, a tab between them, then that container's
+  # HTTP_PORT and THRUSTER_HTTP_PORT lines. The env is filtered on the host, so nothing
+  # else of it - the app's secrets live there - crosses SSH. An empty line when nothing
+  # runs, ACTIVE_CONTAINERS_UNREADABLE when docker could not list the containers.
+  def serving_probe
+    shell [
+      "c=$(", "{", *active_containers, "||", :echo, ACTIVE_CONTAINERS_UNREADABLE, ";", "}", "| head -n 1);",
+      "if [ -z \"$c\" ] || [ \"$c\" = #{ACTIVE_CONTAINERS_UNREADABLE} ]; then echo \"$c\"; exit 0; fi;",
+      "n=$(docker exec \"$c\"", *shell([ *process_name_of("1"), "echo \"$n\"" ]), "2>/dev/null < /dev/null);",
+      "printf \"%s\\t%s\\n\" \"$c\" \"$n\";",
+      "docker inspect --format \"{{range .Config.Env}}{{println .}}{{end}}\" \"$c\" 2>/dev/null | grep -E \"^(THRUSTER_)?HTTP_PORT=\" || true"
     ]
   end
 
@@ -389,6 +403,16 @@ class Dash::Commands::App < Dash::Commands::Base
     # secret sets is not ours to read, so it reads as the default, where nothing is found.
     def puma_paths
       Dash::PumaStats.paths(role.env(host).clear)
+    end
+
+    # Sets `n` to the name of process `pid` (a PID or a shell variable) inside the
+    # container: its comm, else the basename of its argv[0]. The one read #signal_master
+    # and #serving_probe share, so `master: auto` and `dash doctor` agree on a name.
+    def process_name_of(pid)
+      [
+        "n=$(cat /proc/#{pid}/comm 2>/dev/null);",
+        "if [ -z \"$n\" ]; then n=$(tr \"\\000\" \"\\n\" < /proc/#{pid}/cmdline 2>/dev/null | head -n 1); n=${n##*/}; fi;"
+      ]
     end
 
     # Sets `c` to the lowest PID whose parent is `parent` (a PID or a shell variable), or to

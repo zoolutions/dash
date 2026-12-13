@@ -22,6 +22,9 @@ class CliDoctorTest < CliTestCase
     # The Puma checks read each container's dash-puma file over SSH; they have their own
     # tests (test/diagnostics/doctor_puma_checks_test.rb).
     Dash::Diagnostics::Doctor::PumaChecks.any_instance.stubs(:run).returns([])
+
+    # Likewise the Thruster checks (test/diagnostics/doctor_thruster_checks_test.rb).
+    Dash::Diagnostics::Doctor::ThrusterChecks.any_instance.stubs(:run).returns([])
   end
 
   teardown do

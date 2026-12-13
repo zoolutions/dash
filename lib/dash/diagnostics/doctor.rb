@@ -26,7 +26,8 @@ class Dash::Diagnostics::Doctor < Dash::Diagnostics::Base
     controller: "Controller",
     signal: "Signals",
     workers: "Workers",
-    puma: "Puma"
+    puma: "Puma",
+    thruster: "Thruster"
   }.freeze
 
   STATUS_COLORS = { ok: :green, warn: :yellow, fail: :red }.freeze
@@ -72,7 +73,8 @@ class Dash::Diagnostics::Doctor < Dash::Diagnostics::Base
   def run
     pool = pool_check_results
     @results = without_pool(:ssh) { host_check_results } + without_pool(:dns) { endpoint_check_results } +
-      config_check_results + pool + controller_check_results + signal_check_results + worker_check_results + puma_check_results + drift_check_results
+      config_check_results + pool + controller_check_results + signal_check_results + worker_check_results + puma_check_results + thruster_check_results +
+      drift_check_results
   end
 
   def failures
@@ -168,6 +170,12 @@ class Dash::Diagnostics::Doctor < Dash::Diagnostics::Base
       Dash::Diagnostics::Doctor::PumaChecks.new.run
     rescue StandardError => e
       [ Result.new(:puma, "puma", :warn, "could not check the dash-puma stats (#{e.class}: #{e.message})") ]
+    end
+
+    def thruster_check_results
+      Dash::Diagnostics::Doctor::ThrusterChecks.new.run
+    rescue StandardError => e
+      [ Result.new(:thruster, "thruster", :warn, "could not look for Thruster (#{e.class}: #{e.message})") ]
     end
 
     def without_pool(check)
