@@ -233,14 +233,14 @@ class Dash::Commands::App < Dash::Commands::Base
   end
 
   # Waits on the host until `container` runs `count` workers, or `timeout` seconds pass,
-  # then prints the count it saw last - one round trip however long the app server takes.
+  # then prints what it saw last - one round trip however long the app server takes.
   #
   # Each pass reads dash-puma's one-line booted file (`<booted> <target> <unix seconds>`)
   # first: while it is fresh against the host's clock (and not dated ahead of it), the count is Puma's booted workers,
   # and the wait also needs Puma to target the count. Otherwise, absent, stale or garbled,
-  # it counts the processes matching `process_pattern`, as before dash-puma. What it prints
-  # is the count only once both hold: with the count booted but Puma still targeting
-  # another, it prints the target, so a signal Puma did not take never reads as reached.
+  # it counts the processes matching `process_pattern`, as before dash-puma, and that count
+  # is its target too. It prints `<workers> <target>`, so a caller tells a signal Puma did
+  # not take (its target unmoved) from workers still booting (its target moved).
   def wait_for_workers(container:, count:, timeout:)
     shell [
       "started=$(date +%s);",
@@ -250,8 +250,8 @@ class Dash::Commands::App < Dash::Commands::Base
       "a=$(( $(date +%s) - s )); if [ \"$a\" -ge -#{Dash::PumaStats::CLOCK_SLACK} ] && [ \"$a\" -le #{Dash::PumaStats::STALE_AFTER} ]; then echo \"$b $t\"; fi; });",
       "if [ -n \"$f\" ]; then n=${f%% *}; t=${f##* };",
       "else n=$(#{docker(:top, container, "-o", "pid,args").join(" ")} | tail -n +2 | grep -cF -- #{role.workers.process_pattern.shellescape}); t=$n; fi;",
-      "if [ \"$n\" -eq #{count.to_i} ] && [ \"$t\" -eq #{count.to_i} ]; then echo \"$n\"; exit 0; fi;",
-      "if [ \"$(( $(date +%s) - started ))\" -ge #{timeout.to_i} ]; then if [ \"$n\" -eq #{count.to_i} ]; then echo \"$t\"; else echo \"$n\"; fi; exit 0; fi;",
+      "if [ \"$n\" -eq #{count.to_i} ] && [ \"$t\" -eq #{count.to_i} ]; then echo \"$n $t\"; exit 0; fi;",
+      "if [ \"$(( $(date +%s) - started ))\" -ge #{timeout.to_i} ]; then echo \"$n $t\"; exit 0; fi;",
       "sleep 1;",
       "done"
     ]

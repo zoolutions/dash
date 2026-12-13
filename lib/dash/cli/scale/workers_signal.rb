@@ -82,21 +82,30 @@ class Dash::Cli::Scale::WorkersSignal
       signal = count > current ? role.workers.signal_up : role.workers.signal_down
       return false unless sent.zero? || send_signals(sshkit, app, host, container, signal, sent)
 
-      reached = Integer(sshkit.capture_with_info(*app.wait_for_workers(container: container, count: count, timeout: timeout)).strip, 10, exception: false)
-      if reached == count
+      reached, target = waited(sshkit, app, container)
+      if reached == count && target == count
         sshkit.info "#{container} on #{host}: #{sent.zero? ? booted : current} → #{count} workers"
         true
       else
         after = sent.zero? ? "#{timeout}s later" : "#{timeout}s after #{sent} #{signal}"
-        sshkit.warn "#{container} on #{host} runs #{reached || "an unknown number of"} workers #{after}, not #{count}#{master_hint(reached, current) unless sent.zero?}"
+        runs = target == reached ? "runs #{reached || "an unknown number of"} workers" : "has #{reached} workers booted and Puma targets #{target}"
+        sshkit.warn "#{container} on #{host} #{runs} #{after}, not #{count}#{master_hint(target, current) unless sent.zero?}"
         false
       end
     end
 
+    # The wait's `<workers> <target>`: the target is the workers count without dash-puma.
+    # Nil for both when the output is not that.
+    def waited(sshkit, app, container)
+      reached, target = sshkit.capture_with_info(*app.wait_for_workers(container: container, count: count, timeout: timeout)).split.map { |word| Integer(word, 10, exception: false) }
+      [ reached, target || reached ]
+    end
+
     # A PID 1 that took the signals and changed nothing is most likely a supervisor: with
-    # `master: pid1` any of them, with `master: auto` one it does not know by name.
-    def master_hint(reached, current)
-      return unless reached == current
+    # `master: pid1` any of them, with `master: auto` one it does not know by name. With
+    # dash-puma, nothing changed means Puma's target did not move; slow workers are not that.
+    def master_hint(target, current)
+      return unless target == current
 
       case role.workers.master
       when "pid1"

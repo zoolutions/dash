@@ -407,6 +407,31 @@ class CliScaleWorkersTest < CliTestCase
     end
   end
 
+  test "with dash-puma, a TTOU Puma did not take is named by its unmoved target and gets the hint" do
+    stub_running "1.1.1.1" => [ "app-web-123" ]
+    stub_processes "1.1.1.1", { "app-web-123" => 4 }, puma: { "app-web-123" => [ 4, 4 ] }
+    stub_wait "app-web-123", reached: 3, target: 4
+    stub_web_boot_state
+
+    run_command("workers", "web", "3").tap do |output|
+      assert_match "app-web-123 on 1.1.1.1 has 3 workers booted and Puma targets 4 30s after 1 TTOU, not 3", output
+      assert_match "set workers/master: child", output
+      assert_no_match "3 → 3", output
+    end
+  end
+
+  test "with dash-puma, a TTIN Puma took whose workers are still booting gets no supervisor hint" do
+    stub_running "1.1.1.1" => [ "app-web-123" ]
+    stub_processes "1.1.1.1", { "app-web-123" => 2 }, puma: { "app-web-123" => [ 2, 2 ] }
+    stub_wait "app-web-123", reached: 2, target: 4
+    stub_web_boot_state
+
+    run_command("workers", "web", "4").tap do |output|
+      assert_match "app-web-123 on 1.1.1.1 has 2 workers booted and Puma targets 4 30s after 2 TTIN, not 4", output
+      assert_no_match "set workers/master", output
+    end
+  end
+
   test "a child master that ignores the signal gets no hint" do
     Dash::Configuration::Role::Workers.any_instance.stubs(:master).returns("child")
     stub_running "1.1.1.1" => [ "app-web-123" ]
@@ -650,10 +675,11 @@ class CliScaleWorkersTest < CliTestCase
         .returns([ recorded.to_s, output, "0.1 0.1 0.1 1/1 1", "4", meminfo, "", "", "1.0 1.0" ].join("\n#{SEPARATOR}\n") + readings.to_s)
     end
 
-    def stub_wait(container, reached:)
+    # What the wait prints at its end: `<workers> <target>`, the target the workers without dash-puma.
+    def stub_wait(container, reached:, target: reached)
       SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
         .with { |*args| args.join(" ").include?("docker top #{container} -o pid,args") }
-        .returns("#{reached}\n")
+        .returns("#{reached} #{target}\n")
     end
 
     # web's boot state when it re-boots at the version it runs: slot 1's container already

@@ -174,21 +174,21 @@ class CommandsAppWorkersTest < ActiveSupport::TestCase
   end
 
   test "wait_for_workers stops once a fresh booted file shows the count booted and targeted" do
-    assert_equal "3\n", wait_with(booted: "3 3 995\n", count: 3)
+    assert_equal "3 3\n", wait_with(booted: "3 3 995\n", count: 3)
   end
 
   test "wait_for_workers counts booted workers, not process titles, while the file is fresh" do
-    assert_equal "2\n", wait_with(booted: "2 3 995\n", count: 3), "a booting worker is a process, not a booted worker"
-    assert_equal "4\n", wait_with(booted: "3 4 995\n", count: 3), "booted, but Puma still targets another: not reached"
+    assert_equal "2 3\n", wait_with(booted: "2 3 995\n", count: 3), "a booting worker is a process, not a booted worker"
+    assert_equal "3 4\n", wait_with(booted: "3 4 995\n", count: 3), "booted, but Puma still targets another"
   end
 
   test "wait_for_workers counts process titles when the booted file is stale, absent or garbled" do
-    assert_equal "2\n", wait_with(booted: "3 3 969\n", count: 3)
-    assert_equal "2\n", wait_with(booted: nil, count: 2)
-    assert_equal "2\n", wait_with(booted: "three 3 995\n", count: 3)
-    assert_equal "2\n", wait_with(booted: "3 3\n", count: 3)
-    assert_equal "2\n", wait_with(booted: "3 3 1005\n", count: 3), "dated ahead of the host's clock"
-    assert_equal "3\n", wait_with(booted: "3 3 1001\n", count: 3), "within the clock's second"
+    assert_equal "2 2\n", wait_with(booted: "3 3 969\n", count: 3)
+    assert_equal "2 2\n", wait_with(booted: nil, count: 2)
+    assert_equal "2 2\n", wait_with(booted: "three 3 995\n", count: 3)
+    assert_equal "2 2\n", wait_with(booted: "3 3\n", count: 3)
+    assert_equal "2 2\n", wait_with(booted: "3 3 1005\n", count: 3), "dated ahead of the host's clock"
+    assert_equal "3 3\n", wait_with(booted: "3 3 1001\n", count: 3), "within the clock's second"
   end
 
   private
