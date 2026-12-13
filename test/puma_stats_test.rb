@@ -114,9 +114,20 @@ class PumaStatsTest < ActiveSupport::TestCase
     within = parse(:cluster, now: WRITTEN_AT)
     assert_equal [ 0, true, false ], [ within.age, within.fresh?, within.ahead? ]
 
+    assert parse(:cluster, now: WRITTEN_AT - 1).fresh?, "one whole second ahead, as the booted-file wait allows"
+
     ahead = parse(:cluster, now: WRITTEN_AT - 2)
     assert_equal [ 0, false, true ], [ ahead.age, ahead.fresh?, ahead.ahead? ]
     assert_equal [ "stale", true ], Dash::PumaStats.capture("#{WRITTEN_AT - 2}\napp-web-999\t#{compact(:cluster)}\n")["app-web-999"].then { |reading| [ reading.state, reading.stats.to_h[:ahead] ] }
+  end
+
+  test "a cluster file without Puma's target or booted count gives nothing to count from" do
+    { "workers_target" => nil, "booted_workers" => nil }.each do |field, value|
+      reading = Dash::PumaStats.capture("#{WRITTEN_AT}\napp-web-999\t#{JSON.generate(fixture(:cluster).merge(field => value))}\n")["app-web-999"]
+      assert_equal "fresh", reading.state
+      assert_nil reading.countable, field
+    end
+    assert Dash::PumaStats.capture("#{WRITTEN_AT}\napp-web-999\t#{compact(:cluster)}\n")["app-web-999"].countable
   end
 
   test "capture is nil when the containers could not be listed, and empty when none run" do

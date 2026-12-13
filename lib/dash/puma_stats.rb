@@ -18,8 +18,9 @@ class Dash::PumaStats
   WORKER_FIELDS = %w[ index pid phase booted shutting_down last_checkin busy_threads max_threads backlog requests_count rss_bytes pss_bytes ]
   WORKER_COUNTS = %w[ index pid phase busy_threads max_threads backlog requests_count rss_bytes pss_bytes ]
   WORKER_FLAGS = %w[ booted shutting_down ]
-  # `date +%s` drops the fraction the file's `at` keeps: a file up to this far ahead of
-  # the host's clock was written in the same second. Further ahead, it is not this clock's.
+  # `date +%s` drops the fraction the file's `at` keeps: a file whose whole second is up to
+  # this far ahead of the host's was written in the same second. Further ahead, it is not
+  # this clock's. Commands::App#wait_for_workers holds the booted file to the same bound.
   CLOCK_SLACK = 1
 
   # A file that is not schema 1 of the stats file.
@@ -32,9 +33,9 @@ class Dash::PumaStats
       stats if stats&.fresh?
     end
 
-    # A fresh cluster-mode file: what a worker count may come from.
+    # A fresh cluster-mode file with both of Puma's counts: what a worker count may come from.
     def countable
-      fresh if fresh&.cluster?
+      fresh if fresh&.cluster? && fresh.workers_target && fresh.booted_workers
     end
 
     def state
@@ -115,9 +116,9 @@ class Dash::PumaStats
     @written_at = written_at
     return unless now
 
-    age = now - written_at.to_f
-    @ahead = age < -CLOCK_SLACK
-    @age = [ age, 0 ].max.round(3)
+    # Ahead is judged in whole seconds, as the booted-file wait judges its own stamp.
+    @ahead = now - written_at.to_i < -CLOCK_SLACK
+    @age = [ now - written_at.to_f, 0 ].max.round(3)
   end
 
   def fresh?
