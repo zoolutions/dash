@@ -88,9 +88,17 @@ class Dash::Cli::Scale::WorkersSignal
         true
       else
         after = sent.zero? ? "#{timeout}s later" : "#{timeout}s after #{sent} #{signal}"
-        runs = target == reached ? "runs #{reached || "an unknown number of"} workers" : "has #{reached} workers booted and Puma targets #{target}"
-        sshkit.warn "#{container} on #{host} #{runs} #{after}, not #{count}#{master_hint(target, current) unless sent.zero?}"
+        sshkit.warn "#{container} on #{host} #{short_of(reached, target)} #{after}#{", not #{count}" unless target == count}#{master_hint(target, current) unless sent.zero?}"
         false
+      end
+    end
+
+    # What the wait saw short of the count: Puma at the count with workers still booting,
+    # Puma's target elsewhere, or (without dash-puma) the workers counted.
+    def short_of(reached, target)
+      if target == count then "has #{reached} of #{count} workers booted"
+      elsif target != reached then "has #{reached} workers booted and Puma targets #{target}"
+      else "runs #{reached || "an unknown number of"} workers"
       end
     end
 

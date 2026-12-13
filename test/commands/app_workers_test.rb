@@ -121,7 +121,7 @@ class CommandsAppWorkersTest < ActiveSupport::TestCase
     assert_not_includes command.delete_prefix("docker exec app-web-123 sh -c '").delete_suffix("'"), "'", "a quote would be rewritten by Base#shell"
   end
 
-  test "wait_for_workers waits on the host until the count matches, then prints it" do
+  test "wait_for_workers waits on the host until the count matches, then prints the workers and the target" do
     command = new_command.wait_for_workers(container: "app-web-123", count: 3, timeout: 30).join(" ")
 
     assert command.start_with?("sh -c '"), command

@@ -42,13 +42,13 @@ class CliScaleWorkersTest < CliTestCase
   test "with dash-puma, a container already targeting the count sends nothing and waits for its booting worker" do
     stub_running "1.1.1.1" => [ "app-web-123" ]
     stub_processes "1.1.1.1", { "app-web-123" => 3 }, puma: { "app-web-123" => [ 2, 3 ] }
-    stub_wait "app-web-123", reached: 2
+    stub_wait "app-web-123", reached: 2, target: 3
     stub_web_boot_state
 
     run_command("workers", "web", "3").tap do |output|
       assert_equal 0, signals_sent(output, "TTIN", "app-web-123"), output
       assert_equal 0, signals_sent(output, "TTOU", "app-web-123"), output
-      assert_match "app-web-123 on 1.1.1.1 runs 2 workers 30s later, not 3", output
+      assert_match "app-web-123 on 1.1.1.1 has 2 of 3 workers booted 30s later\n", output
     end
   end
 
@@ -427,7 +427,7 @@ class CliScaleWorkersTest < CliTestCase
     stub_web_boot_state
 
     run_command("workers", "web", "4").tap do |output|
-      assert_match "app-web-123 on 1.1.1.1 has 2 workers booted and Puma targets 4 30s after 2 TTIN, not 4", output
+      assert_match "app-web-123 on 1.1.1.1 has 2 of 4 workers booted 30s after 2 TTIN\n", output
       assert_no_match "set workers/master", output
     end
   end
