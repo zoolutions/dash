@@ -600,9 +600,9 @@ class Dash::Configuration::Validator::Proxy < Dash::Configuration::Validator
           elsif bytes.zero? && limit.to_s.strip.to_f.positive?
             # The proxy reads 0 as no limit, so a fraction that truncates to it lifts the cap.
             error "disk_limit '#{limit}' is under one byte - write 0 for no limit"
-          elsif limit.to_s.strip.match?(/\A\d*\.\d+B?\z/i)
+          elsif (fraction = limit.to_s.strip[/\A(\d*\.\d+)\s*B?\z/i, 1])
             # A unit forgotten: 1.5 would cap every spill file together at one byte.
-            error "disk_limit '#{limit}' is not a whole number of bytes - add a unit, such as #{limit}G"
+            error "disk_limit '#{limit}' is not a whole number of bytes - add a unit, such as #{fraction}G"
           end
         end
 

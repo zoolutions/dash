@@ -256,6 +256,10 @@ class ConfigurationProxyRunFlagsTest < ActiveSupport::TestCase
       proxy_error("buffering" => { "disk_limit" => 1.5 })
     assert_equal "proxy/run/buffering: disk_limit '1.5' is not a whole number of bytes - add a unit, such as 1.5G",
       proxy_error("buffering" => { "disk_limit" => "1.5" })
+    assert_equal "proxy/run/buffering: disk_limit '1.5B' is not a whole number of bytes - add a unit, such as 1.5G",
+      proxy_error("buffering" => { "disk_limit" => "1.5B" })
+    assert_equal "proxy/run/buffering: disk_limit '1.5 B' is not a whole number of bytes - add a unit, such as 1.5G",
+      proxy_error("buffering" => { "disk_limit" => "1.5 B" })
     assert proxy_config("buffering" => { "disk_limit" => "1.5G" })
   end
 

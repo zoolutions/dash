@@ -45,15 +45,25 @@ class DiagnosticsDoctorThrusterChecksTest < DiagnosticsTestCase
   test "warns when HTTP_PORT differs from app_port: dash-proxy routes past Thruster" do
     plain_web
     web.proxy.stubs(:app_port).returns(3000)
-    stub_probe "app-web-999\tpuma\nHTTP_PORT=80\n"
+    stub_probe "app-web-999\tthrust\nHTTP_PORT=80\n"
 
     assert_equal [ [ "web 1.1.1.1", :warn, "Thruster listens on HTTP_PORT=80, but dash-proxy routes to app_port 3000: traffic bypasses Thruster" ] ], results
+  end
+
+  # A shell entrypoint that did not exec hides Thruster from the probe, so the mismatch is
+  # still worth a warning, worded as a condition rather than a finding.
+  test "a mismatched HTTP_PORT with no Thruster seen warns conditionally" do
+    plain_web
+    web.proxy.stubs(:app_port).returns(3000)
+    stub_probe "app-web-999\tpuma\nHTTP_PORT=80\n"
+
+    assert_equal [ [ "web 1.1.1.1", :warn, "HTTP_PORT=80 is set but dash-proxy routes to app_port 3000: if Thruster runs in this container, traffic bypasses it" ] ], results
   end
 
   test "THRUSTER_HTTP_PORT wins over HTTP_PORT, as it does in Thruster" do
     plain_web
     web.proxy.stubs(:app_port).returns(3000)
-    stub_probe "app-web-999\tpuma\nHTTP_PORT=3000\nTHRUSTER_HTTP_PORT=8080\n"
+    stub_probe "app-web-999\tthrust\nHTTP_PORT=3000\nTHRUSTER_HTTP_PORT=8080\n"
 
     assert_equal "Thruster listens on THRUSTER_HTTP_PORT=8080, but dash-proxy routes to app_port 3000: traffic bypasses Thruster", results.first.last
   end

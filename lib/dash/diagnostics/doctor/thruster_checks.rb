@@ -84,14 +84,21 @@ class Dash::Diagnostics::Doctor::ThrusterChecks
     end
 
     # The port Thruster listens on against the one dash-proxy routes to. A variable that is
-    # set counts even when PID 1 is something else (Thruster under tini); with neither set,
-    # only a Thruster at PID 1 is known to be on its default.
+    # set counts even when the probe saw no Thruster (one under a shell entrypoint that did
+    # not exec), worded as a condition then; with neither set, only a Thruster the probe saw
+    # is known to be on its default.
     def port_warning(role, env, thruster)
       app_port = role.proxy.app_port.to_s
       variable = PORT_VARIABLES.find { |name| env[name].present? }
 
       if variable
-        "Thruster listens on #{variable}=#{env[variable]}, but dash-proxy routes to app_port #{app_port}: traffic bypasses Thruster" if env[variable] != app_port
+        return if env[variable] == app_port
+
+        if thruster
+          "Thruster listens on #{variable}=#{env[variable]}, but dash-proxy routes to app_port #{app_port}: traffic bypasses Thruster"
+        else
+          "#{variable}=#{env[variable]} is set but dash-proxy routes to app_port #{app_port}: if Thruster runs in this container, traffic bypasses it"
+        end
       elsif thruster && app_port != DEFAULT_HTTP_PORT.to_s
         "Thruster listens on its default port #{DEFAULT_HTTP_PORT} (no HTTP_PORT set), but dash-proxy routes to app_port #{app_port}: traffic bypasses Thruster"
       end
