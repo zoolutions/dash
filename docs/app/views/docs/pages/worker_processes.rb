@@ -143,7 +143,7 @@ class Views::Docs::Pages::WorkerProcesses < DocsUI::Page
         `docker run --init`, or both at once, need nothing set. Set
         `master: child` for a supervisor dash does not know by name: its
         candidates are the children of PID 1.
-        
+
         A supervisor at PID 1 also adopts every orphan in the container, so it
         often has other children: a daemon the boot script left behind, or a
         child that exited and was never reaped. Both skip a zombie, a process with
