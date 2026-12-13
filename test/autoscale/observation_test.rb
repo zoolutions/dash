@@ -94,6 +94,18 @@ class AutoscaleObservationTest < DiagnosticsTestCase
     assert_equal [ 4, 2 ], Dash::Autoscale::Observation.take(DASH.config.role(:web)).workers.dig("1.1.1.1", :live)
   end
 
+  test "a single-mode file gives the ladder no target, so it reads the counted workers, as the signals do" do
+    configure :deploy_with_scale_workers
+    Dash::Autoscale::Pool.any_instance.stubs(:members_for).returns([])
+    stub_capture "1.1.1.1", "{{.Names}}\\t{{.Status}}", "app-web-123\tUp\n"
+    single = JSON.generate(JSON.parse(File.read(File.expand_path("../fixtures/puma_stats/single.json", __dir__))))
+    puma = "#{Time.utc(2026, 12, 12, 10).to_i + 3}\napp-web-123\t#{single}\n"
+    stub_capture "1.1.1.1", "docker top", [ "", "#{Dash::Commands::App::WORKER_CONTAINER_MARKER} app-web-123\nPID COMMAND\n1 puma\n", "", "4", "", "", "", "" ]
+      .join("\n#{Dash::Commands::App::BOOT_STATE_SEPARATOR}\n") + "\n#{Dash::Commands::App::PUMA_STATS_MARKER}\n#{puma}"
+
+    assert_equal [ 0 ], Dash::Autoscale::Observation.take(DASH.config.role(:web)).workers.dig("1.1.1.1", :live)
+  end
+
   test "a host whose CPUs or memory could not be read has no base or ceiling, so the policy holds instead of sizing it to min" do
     configure :deploy_with_scale_workers
     Dash::Autoscale::Pool.any_instance.stubs(:members_for).returns([])

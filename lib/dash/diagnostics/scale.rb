@@ -51,7 +51,7 @@ class Dash::Diagnostics::Scale < Dash::Diagnostics::Base
       snapshot = Dash::Cli::App::WorkerPlan.snapshot(backend, role, host, puma: true)
       replicas.each do |replica|
         name = role.replica_name(replica[:replica], replica[:version])
-        replica.merge!(workers: snapshot.live(name), **puma_columns(snapshot.puma[name]&.fresh))
+        replica.merge!(workers: snapshot.live(name), **puma_columns(snapshot.puma[name]&.fresh), target: snapshot.puma[name]&.countable&.workers_target)
       end
       plan = Dash::Cli::App::WorkerPlan.new(role, host, replicas: role.replicas.clamp(replicas.size), recorded: snapshot.recorded, stats: snapshot.stats)
 
@@ -59,9 +59,10 @@ class Dash::Diagnostics::Scale < Dash::Diagnostics::Base
         growth_room: plan.growth_room } }
     end
 
-    # What a fresh dash-puma file adds to a replica, every key null without one.
+    # What a fresh dash-puma file adds to a replica, every key null without one. `target`
+    # (merged after) is Puma's worker target in cluster mode only: what signals can move.
     def puma_columns(stats)
-      { booted: stats&.booted_workers, target: stats&.workers_target, busy: stats&.busy_threads, max: stats&.max_threads, backlog: stats&.backlog, pss_max: stats&.max_worker_pss }
+      { booted: stats&.booted_workers, target: nil, busy: stats&.busy_threads, max: stats&.max_threads, backlog: stats&.backlog, pss_max: stats&.max_worker_pss }
     end
 
     def workers_status(role, read)
