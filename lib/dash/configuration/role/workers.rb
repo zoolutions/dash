@@ -33,7 +33,7 @@ class Dash::Configuration::Role::Workers
     "IO" => 29, "POLL" => 29, "PWR" => 30, "SYS" => 31
   }
 
-  attr_reader :env, :per_cpu, :memory, :base_memory, :headroom, :min, :max, :step, :process_pattern, :master, :context
+  attr_reader :env, :per_cpu, :memory, :boot_memory, :base_memory, :headroom, :min, :max, :step, :process_pattern, :master, :context
 
   def initialize(workers_config:, context:)
     @config = workers_config
@@ -42,6 +42,7 @@ class Dash::Configuration::Role::Workers
     @env = string("env", "WEB_CONCURRENCY")
     @per_cpu = per_cpu_value
     @memory = size("memory")&.then { |bytes| bytes.positive? ? bytes : error("memory", "must be more than 0") }
+    @boot_memory = boot_memory_value
     @base_memory = size("base_memory") || 0
     @headroom = headroom_value
     @overlap = boolean("overlap", true)
@@ -75,24 +76,52 @@ class Dash::Configuration::Role::Workers
   # min and max. Unknown CPUs count as min; no memory budget (or an unknown total) leaves
   # memory out.
   def count_for(cpus:, mem_total:, replicas:)
-    by_cpu = cpus ? (cpus * per_cpu).floor : min
-    fitting = mem_total && fit(mem_total: mem_total, replicas: replicas)
+    count_within cpus: cpus, fit: mem_total && fit(mem_total: mem_total, replicas: replicas)
+  end
 
-    clamp([ by_cpu, fitting ].compact.min)
+  # The CPU count within a fit (nil: no memory limit), min and max.
+  def count_within(cpus:, fit:)
+    by_cpu = cpus ? (cpus * per_cpu).floor : min
+    clamp([ by_cpu, fit ].compact.min)
   end
 
   # The largest worker count whose need fits the host's usable memory, or nil without a
-  # memory budget. Never below zero.
-  def fit(mem_total:, replicas:, overlap: overlap?)
+  # memory budget. Never below zero. With the overlap, each replica's share holds the old
+  # container at `memory` a worker and the new one beside it at `boot_memory`; not
+  # `at_boot`, both stay and grow to `memory`.
+  def fit(mem_total:, replicas:, overlap: overlap?, at_boot: true)
     return unless memory
 
-    per_container = usable(mem_total) / (replicas * (overlap ? 2 : 1))
-    [ ((per_container - base_memory) / memory).floor, 0 ].max
+    per_container = usable(mem_total) / replicas
+    per_worker = overlap ? memory + (at_boot ? boot_memory : memory) : memory
+    [ ((per_container - base_memory * (overlap ? 2 : 1)) / per_worker).floor, 0 ].max
   end
 
-  # Bytes the role's containers on a host need at `count` workers each.
+  # The largest worker count for `replicas` new containers beside running ones of the role
+  # (`live_counts`, their workers each) that stay, with every container grown to `memory` a
+  # worker, or nil without a memory budget. Never below zero.
+  def fit_beside(mem_total:, live_counts:, replicas:)
+    return unless memory
+
+    live = live_counts.sum { |count| base_memory + count * memory }
+    [ ((usable(mem_total) - live - replicas * base_memory) / (replicas * memory)).floor, 0 ].max
+  end
+
+  # Bytes the role's containers on a host need at `count` workers each: with the overlap,
+  # each old container at `memory` a worker beside a fresh one at `boot_memory`.
   def need(count, replicas:, overlap: overlap?)
-    replicas * (base_memory + count * memory.to_i) * (overlap ? 2 : 1)
+    steady = base_memory + count * memory.to_i
+    replicas * (overlap ? steady + boot_need(count, replicas: 1) : steady)
+  end
+
+  # Bytes `replicas` freshly booted containers need at `count` workers each.
+  def boot_need(count, replicas:)
+    replicas * (base_memory + count * boot_memory.to_i)
+  end
+
+  # Whether `boot_memory` was set apart from `memory`.
+  def boot_memory?
+    @config.key?("boot_memory")
   end
 
   # Bytes left for the role once the headroom is kept free.
@@ -110,7 +139,7 @@ class Dash::Configuration::Role::Workers
 
   def to_s
     bounds = max ? (min == max ? max.to_s : "#{min}–#{max}") : "#{min}+"
-    budget = ", #{@config["memory"]} each" if memory?
+    budget = ", #{@config["memory"]} each#{", #{@config["boot_memory"]} at boot" if boot_memory?}" if memory?
     "workers #{bounds} in #{env}#{budget}"
   end
 
@@ -145,6 +174,16 @@ class Dash::Configuration::Role::Workers
     def per_cpu_value
       value = @config.fetch("per_cpu", 1)
       value.is_a?(Numeric) && value.real? && value.finite? && value > 0 ? value : error("per_cpu", "must be more than 0")
+    end
+
+    # A worker in a freshly booted container: at most `memory`, which it defaults to.
+    def boot_memory_value
+      boot = size("boot_memory") or return memory
+      error "boot_memory", "needs memory" unless memory
+      error "boot_memory", "must be more than 0" unless boot.positive?
+      error "boot_memory", "cannot be more than memory (#{@config["memory"]})" if boot > memory
+
+      boot
     end
 
     def size(key)

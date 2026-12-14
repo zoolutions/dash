@@ -17,10 +17,14 @@ class Dash::Cli::App::WorkerPlan
   # One plan from one round trip (Commands::App#worker_snapshot), for the paths that boot
   # containers next to running ones without a boot state of their own: a replica joining a
   # host, a rollout target. `replicas` is how many containers the host runs once they are
-  # up, `new_replicas` how many of them this boot starts.
-  def self.capture(sshkit, role, host, replicas:, new_replicas:)
+  # up, `new_replicas` how many of them this boot starts. Nothing they run beside stops,
+  # so they grow to steady state there and are checked at `memory`, not `boot_memory`,
+  # and sized beside the running containers' workers (see #fit). A `rollout` target runs
+  # beside the live version until one of them is removed, so its fit counts both at `memory`.
+  def self.capture(sshkit, role, host, replicas:, new_replicas:, rollout: false)
     snapshot = snapshot(sshkit, role, host)
-    new(role, host, replicas: replicas, new_replicas: new_replicas, recorded: snapshot.recorded, stats: snapshot.stats)
+    new(role, host, replicas: replicas, new_replicas: new_replicas, recorded: snapshot.recorded, stats: snapshot.stats,
+      replacing: false, rollout: rollout, live_counts: snapshot.counts&.values)
   end
 
   # `counts` are the processes matching `process_pattern` per container (nil when the
@@ -83,7 +87,12 @@ class Dash::Cli::App::WorkerPlan
   end
 
   # `recorded` is the count `dash scale workers` left on the host, nil when it left none.
-  def initialize(role, host, replicas:, stats:, recorded: nil, requested: nil, new_replicas: replicas)
+  # `replacing`: the new containers take over from running ones that stop once they are
+  # up, so the preflight checks them at `boot_memory` a worker. `rollout`: they are a
+  # rollout target, sized to run beside the live version with both at `memory`.
+  # `live_counts` are the workers of each running container, nil when they were not counted.
+  def initialize(role, host, replicas:, stats:, recorded: nil, requested: nil, new_replicas: replicas, replacing: true,
+    rollout: false, live_counts: nil)
     @role = role
     @host = host.to_s
     @replicas = replicas
@@ -91,6 +100,13 @@ class Dash::Cli::App::WorkerPlan
     @recorded = recorded
     @stats = stats || {}
     @requested = requested
+    @replacing = replacing
+    @rollout = rollout
+    @live_counts = live_counts
+  end
+
+  def replacing?
+    @replacing
   end
 
   def workers
@@ -124,11 +140,26 @@ class Dash::Cli::App::WorkerPlan
   end
 
   def computed
-    workers.count_for(cpus: cpus, mem_total: mem_total, replicas: replicas)
+    workers.count_within(cpus: cpus, fit: fit)
   end
 
+  # The largest count the host's memory holds. A rollout target's counts both versions at
+  # `memory`. With `boot_memory` under the overlap, containers that start beside ones that
+  # stay (a rollout target, a joining replica) also fit beside them at the workers they
+  # run: those ran the larger count a deploy's fit gave them, and grow to `memory`, while
+  # `MemAvailable` still sees them near boot size. Without either, as it always was.
   def fit
-    workers.fit(mem_total: mem_total, replicas: replicas) if mem_total
+    return unless mem_total
+
+    shared = workers.fit(mem_total: mem_total, replicas: replicas, at_boot: !@rollout)
+    return shared unless sized_beside? && @live_counts.present?
+
+    [ shared, workers.fit_beside(mem_total: mem_total, live_counts: @live_counts, replicas: new_replicas) ].compact.min
+  end
+
+  # Whether the fit also counts the running containers at the workers they run.
+  def sized_beside?
+    !replacing? && workers.boot_memory? && workers.overlap?
   end
 
   def cpus
@@ -170,15 +201,18 @@ class Dash::Cli::App::WorkerPlan
 
   # Why the new containers do not fit what the host has free now, or nil when they do or
   # there is nothing to check. `MemAvailable` already holds the running containers, so the
-  # need is the new ones alone, against what is available less the headroom.
+  # need is the new ones alone, against what is available less the headroom: at their boot
+  # size when they replace running ones, else at `memory`.
   def memory_shortfall
     return unless checkable? && mem_total && mem_available
 
-    need = workers.need(count, replicas: new_replicas, overlap: false)
+    at_boot = replacing? && workers.boot_memory?
+    per_worker = at_boot ? workers.boot_memory : workers.memory
+    need = new_replicas * (workers.base_memory + count * per_worker)
     return if need <= room
 
     "#{role} on #{host} needs #{human(need)} for #{new_replicas} #{"container".pluralize(new_replicas)} of #{count} " \
-      "#{"worker".pluralize(count)} (#{human(workers.base_memory)} base + #{count} × #{human(workers.memory)}), but #{free}"
+      "#{"worker".pluralize(count)} (#{human(workers.base_memory)} base + #{count} × #{human(per_worker)}#{" at boot" if at_boot}), but #{free}"
   end
 
   # Why `added` more workers in the running containers (`dash scale workers` by signal: no
@@ -207,7 +241,8 @@ class Dash::Cli::App::WorkerPlan
   # unless `boot/memory_check: warn` (the role's, else the top-level one), and returns the
   # warnings to print.
   def check_memory!
-    cpu_warnings = [ ("Could not read the CPUs of #{host}, so #{role} boots its min of #{count} #{"worker".pluralize(count)}" if computed? && cpus.nil?) ].compact
+    cpu_warnings = [ ("Could not read the CPUs of #{host}, so #{role} boots its min of #{count} #{"worker".pluralize(count)}" if computed? && cpus.nil?),
+      (unsized_beside_warning if sized_beside? && @live_counts.nil? && mem_total && !hand_set) ].compact
 
     if memory_unreadable?
       cpu_warnings + [ "Could not read the memory of #{host}, so #{role}'s workers were not checked against it" ]
@@ -247,6 +282,12 @@ class Dash::Cli::App::WorkerPlan
   end
 
   private
+    def unsized_beside_warning
+      new_ones = new_replicas == 1 ? "the new one was" : "the #{new_replicas} new ones were"
+      "Could not count the workers of #{role}'s running containers on #{host}, so #{new_ones} sized without them, " \
+        "as if they ran #{new_replicas == 1 ? "its" : "their"} count"
+    end
+
     def preflight(shortfall, fix:, anyway:)
       return [] unless shortfall
       return [ "#{shortfall} - #{anyway} (boot/memory_check: warn)" ] if memory_check == "warn"

@@ -109,10 +109,20 @@ servers:
     #   count = clamp(min(floor(cpus * per_cpu), fit), min, max)
     #
     # where `fit` is the largest count whose memory fits the host: `replicas` containers of
-    # `base_memory + count * memory` each, twice over while old and new containers overlap
-    # during a deploy, inside `MemTotal` less `headroom`. `overlap: false` drops the doubling,
+    # `base_memory + count * memory` each, inside `MemTotal` less `headroom`, plus, while old
+    # and new containers overlap during a deploy, a fresh container of
+    # `base_memory + count * boot_memory` beside each. `overlap: false` drops the fresh one,
     # for a role whose deploys never run old and new side by side. Without `memory` only
     # the CPUs count.
+    #
+    # `memory` is a worker at steady state: its cap, for an app that recycles a worker past
+    # a size. `boot_memory` (default: `memory`, never more, and only with `memory`) is a
+    # worker in a freshly booted container, which is much smaller when the cap is high. A
+    # worker `dash scale workers` or the autoscaler adds to a running container counts at
+    # `memory`, and so do a replica `dash scale set` adds and a rollout target, which run
+    # beside containers that stay: a rollout target's fit counts both versions at `memory`,
+    # and with `boot_memory` under the overlap either one fits beside the running
+    # containers at the workers they run (with a warning when they cannot be counted).
     #
     # `fit` assumes the role has the host's memory to itself: give roles that share a host
     # a `headroom` that leaves room for each other.
@@ -152,12 +162,13 @@ servers:
     # is the app server itself: a wrapper at PID 1 would get the signals.
     #
     # Before booting a host, the deploy reads its `MemAvailable`. When the new containers'
-    # need (without the overlap, which `MemAvailable` already holds) does not fit in it less
-    # the headroom, the host fails before `docker run`; `boot/memory_check: warn` lowers
-    # that to a warning. A role that boots after the primary on a host it shares reads it
-    # again once the primary is up. The variable `workers/env` names (`WEB_CONCURRENCY` by
-    # default), when the role's `env` sets it by hand, wins over the computed count, with a
-    # warning, and `dash scale workers` refuses the role.
+    # need at `boot_memory` a worker (without the overlap, which `MemAvailable` already
+    # holds) does not fit in it less the headroom, the host fails before `docker run`;
+    # `boot/memory_check: warn` lowers that to a warning. A role that boots after the
+    # primary on a host it shares reads it again once the primary is up. The variable
+    # `workers/env` names (`WEB_CONCURRENCY` by default), when the role's `env` sets it by
+    # hand, wins over the computed count, with a warning, and `dash scale workers` refuses
+    # the role.
     #
     # A role that also has a `scale/signal` (and `signals` not false) is a worker ladder:
     # the autoscaler raises the workers of each container before it adds containers, `step`
@@ -167,6 +178,7 @@ servers:
       env: WEB_CONCURRENCY
       per_cpu: 1
       memory: 900M
+      boot_memory: 400M
       base_memory: 700M
       headroom: 15%
       overlap: true

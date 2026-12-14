@@ -51,10 +51,13 @@ class Dash::Cli::App::RolloutBoot
       execute *app.rollout_deploy(targets: endpoints)
     end
 
-    # The rollout target runs next to the live version: it is sized like a deploy of the
-    # role, whose fit already counts old and new side by side, and has to fit beside it.
+    # The rollout target runs next to the live version until one of them is removed. Under
+    # the overlap its fit counts old and new side by side, both at `memory` (a deploy's
+    # counts the new one at `boot_memory`, since the old one stops), and with `boot_memory`
+    # the live containers at the workers they run; with `overlap: false` it is sized as one
+    # container, as a deploy is. Either way it has to fit beside the live version.
     def plan_workers
-      @workers = Dash::Cli::App::WorkerPlan.capture(sshkit, role, host, replicas: replicas.size, new_replicas: replicas.size)
+      @workers = Dash::Cli::App::WorkerPlan.capture(sshkit, role, host, replicas: replicas.size, new_replicas: replicas.size, rollout: true)
       info "Booting the #{role} rollout target on #{host} with #{@workers}"
       @workers.check_memory!.each { |warning| warn warning }
     end

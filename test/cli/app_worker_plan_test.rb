@@ -2,6 +2,7 @@ require "test_helper"
 
 class CliAppWorkerPlanTest < ActiveSupport::TestCase
   GIB = 1024**3
+  MIB = 1024**2
 
   setup do
     @config = Dash::Configuration.create_from(config_file: Pathname.new(File.expand_path("../fixtures/deploy_with_workers.yml", __dir__)))
@@ -56,6 +57,151 @@ class CliAppWorkerPlanTest < ActiveSupport::TestCase
 
     assert_equal "web on 1.1.1.1 needs 2.4 GiB for 1 container of 2 workers (700 MiB base + 2 × 900 MiB), " \
       "but 1.4 GiB is free: 2.0 GiB available less 15% headroom (614 MiB of 4.0 GiB)", plan.memory_shortfall
+  end
+
+  test "with boot_memory the preflight checks the new container at its boot size" do
+    web = boot_memory_role
+
+    # 8000 MiB less 320 MiB of other use less an old container of 3 × 835 + 400 MiB
+    beside_fresh = Dash::Cli::App::WorkerPlan.new(web, "1.1.1.1", replicas: 1, stats: capped_host(available: 4775 * MIB))
+    assert_equal 3, beside_fresh.count
+    assert_nil beside_fresh.memory_shortfall
+
+    # ... and beside an old container at its cap, 3 × 1320 + 560 MiB
+    beside_capped = Dash::Cli::App::WorkerPlan.new(web, "1.1.1.1", replicas: 1, stats: capped_host(available: 3160 * MIB))
+    assert_equal "web on 1.1.1.1 needs 2.0 GiB for 1 container of 3 workers (560 MiB base + 3 × 480 MiB at boot), " \
+      "but 1.9 GiB is free: 3.1 GiB available less 15% headroom (1.2 GiB of 7.8 GiB)", beside_capped.memory_shortfall
+  end
+
+  test "containers that start beside ones that stay are checked at memory, since nothing leaves" do
+    plan = Dash::Cli::App::WorkerPlan.new(boot_memory_role, "1.1.1.1", replicas: 2, new_replicas: 1, replacing: false,
+      stats: capped_host(available: 4775 * MIB), requested: 3)
+
+    assert_equal "web on 1.1.1.1 needs 4.4 GiB for 1 container of 3 workers (560 MiB base + 3 × 1.3 GiB), " \
+      "but 3.5 GiB is free: 4.7 GiB available less 15% headroom (1.2 GiB of 7.8 GiB)", plan.memory_shortfall
+  end
+
+  test "a captured plan (a replica joining, a rollout target) does not replace what runs" do
+    # Containers that could not be counted, so the preflight figure alone is in play.
+    snapshot = Dash::Cli::App::WorkerPlan::Snapshot.new(recorded: 3, counts: nil, stats: capped_host(available: 4775 * MIB))
+    Dash::Cli::App::WorkerPlan.stubs(:snapshot).returns(snapshot)
+
+    plan = Dash::Cli::App::WorkerPlan.capture(nil, boot_memory_role, "1.1.1.1", replicas: 1, new_replicas: 1)
+
+    assert_not plan.replacing?
+    assert_match "(560 MiB base + 3 × 1.3 GiB)", plan.memory_shortfall
+  end
+
+  test "a rollout target, which runs beside the live version at steady state, is sized with both at memory" do
+    # Beside a live container of 1 worker, 3 would fit; both versions at 2 × memory hold 2.
+    snapshot = Dash::Cli::App::WorkerPlan::Snapshot.new(recorded: nil, counts: { "app-web-1" => 1 }, stats: capped_host(available: 4775 * MIB))
+    Dash::Cli::App::WorkerPlan.stubs(:snapshot).returns(snapshot)
+
+    plan = Dash::Cli::App::WorkerPlan.capture(nil, boot_memory_role, "1.1.1.1", replicas: 1, new_replicas: 1, rollout: true)
+
+    assert_equal 2, plan.fit
+    assert_equal 2, plan.count
+    assert_nil plan.memory_shortfall
+  end
+
+  test "a rollout target beside a live version with more workers fits beside it at memory" do
+    # The live container runs the 3 its deploy fit, and grows to 3 × 1320 + 560 MiB.
+    snapshot = Dash::Cli::App::WorkerPlan::Snapshot.new(recorded: 3, counts: { "app-web-1" => 3 }, stats: capped_host(available: 4775 * MIB))
+    Dash::Cli::App::WorkerPlan.stubs(:snapshot).returns(snapshot)
+
+    plan = Dash::Cli::App::WorkerPlan.capture(nil, boot_memory_role, "1.1.1.1", replicas: 1, new_replicas: 1, rollout: true)
+
+    assert_equal 1, plan.fit
+    assert_equal 1, plan.count
+    assert_nil plan.memory_shortfall
+  end
+
+  test "without boot_memory a rollout target is sized as it always was, whatever the live containers run" do
+    # 16 GiB, 8 CPUs: the overlap fit is 6; beside a live container at 8, 5 would fit.
+    snapshot = Dash::Cli::App::WorkerPlan::Snapshot.new(recorded: nil, counts: { "app-web-1" => 8 },
+      stats: { cpus: 8, memory: { total_bytes: 16 * GIB, available_bytes: 12 * GIB } })
+    Dash::Cli::App::WorkerPlan.stubs(:snapshot).returns(snapshot)
+
+    assert_equal 6, Dash::Cli::App::WorkerPlan.capture(nil, @web, "1.1.1.1", replicas: 1, new_replicas: 1, rollout: true).fit
+  end
+
+  test "with boot_memory and overlap: false a rollout target is sized as one container, as without boot_memory" do
+    role = boot_memory_role
+    role.workers.stubs(:overlap?).returns(false)
+    snapshot = Dash::Cli::App::WorkerPlan::Snapshot.new(recorded: nil, counts: { "app-web-1" => 3 }, stats: capped_host(available: 4775 * MIB))
+    Dash::Cli::App::WorkerPlan.stubs(:snapshot).returns(snapshot)
+
+    # (6800 − 560) / 1320 → 4
+    assert_equal 4, Dash::Cli::App::WorkerPlan.capture(nil, role, "1.1.1.1", replicas: 1, new_replicas: 1, rollout: true).fit
+  end
+
+  test "with boot_memory a joining replica fits beside its siblings at the workers they run" do
+    role = boot_memory_role
+    role.workers.stubs(:max).returns(nil)
+    # The sibling runs the 7 its deploy at 1 replica fit on 16 GiB / 8 CPUs, still near boot size.
+    snapshot = Dash::Cli::App::WorkerPlan::Snapshot.new(recorded: nil, counts: { "app-web-1" => 7 },
+      stats: { cpus: 8, memory: { total_bytes: 16 * GIB, available_bytes: 9659 * MIB } })
+    Dash::Cli::App::WorkerPlan.stubs(:snapshot).returns(snapshot)
+
+    plan = Dash::Cli::App::WorkerPlan.capture(nil, role, "1.1.1.1", replicas: 2, new_replicas: 1)
+
+    # The fit at 2 replicas is 3; beside 560 + 7 × 1320 MiB, (13926 − 9800 − 560) / 1320 → 2.
+    assert_equal 2, plan.fit
+    assert_equal 2, plan.count
+  end
+
+  test "without boot_memory a joining replica is sized as it always was, whatever its siblings run" do
+    # Beside a sibling at 12 workers, 1 would fit; main sizes the join at the fit for 2 replicas.
+    snapshot = Dash::Cli::App::WorkerPlan::Snapshot.new(recorded: nil, counts: { "app-web-1" => 12 },
+      stats: { cpus: 8, memory: { total_bytes: 16 * GIB, available_bytes: 12 * GIB } })
+    Dash::Cli::App::WorkerPlan.stubs(:snapshot).returns(snapshot)
+
+    # 13926 / 2 / 2 − 700 → 3 workers at 900M.
+    assert_equal 3, Dash::Cli::App::WorkerPlan.capture(nil, @web, "1.1.1.1", replicas: 2, new_replicas: 1).fit
+  end
+
+  test "with boot_memory a joining replica whose siblings could not be counted warns that it was sized without them" do
+    snapshot = Dash::Cli::App::WorkerPlan::Snapshot.new(recorded: nil, counts: nil, stats: capped_host(available: 4775 * MIB))
+    Dash::Cli::App::WorkerPlan.stubs(:snapshot).returns(snapshot)
+
+    plan = Dash::Cli::App::WorkerPlan.capture(nil, boot_memory_role, "1.1.1.1", replicas: 2, new_replicas: 1)
+
+    assert_includes plan.check_memory!, "Could not count the workers of web's running containers on 1.1.1.1, " \
+      "so the new one was sized without them, as if they ran its count"
+  end
+
+  test "a joining replica without boot_memory, or beside counted siblings, has no such warning" do
+    uncounted = Dash::Cli::App::WorkerPlan::Snapshot.new(recorded: nil, counts: nil, stats: { cpus: 8, memory: { total_bytes: 16 * GIB, available_bytes: 12 * GIB } })
+    Dash::Cli::App::WorkerPlan.stubs(:snapshot).returns(uncounted)
+    assert_empty Dash::Cli::App::WorkerPlan.capture(nil, @web, "1.1.1.1", replicas: 2, new_replicas: 1).check_memory!
+
+    counted = Dash::Cli::App::WorkerPlan::Snapshot.new(recorded: nil, counts: { "app-web-1" => 1 }, stats: capped_host(available: 4775 * MIB))
+    Dash::Cli::App::WorkerPlan.stubs(:snapshot).returns(counted)
+    assert_empty Dash::Cli::App::WorkerPlan.capture(nil, boot_memory_role, "1.1.1.1", replicas: 2, new_replicas: 1).check_memory!
+  end
+
+  test "a hand-set count was sized by no fit, so uncounted siblings give no sizing warning" do
+    role = boot_memory_role
+    role.stubs(:hand_set_workers).returns("2")
+    snapshot = Dash::Cli::App::WorkerPlan::Snapshot.new(recorded: nil, counts: nil, stats: capped_host(available: 4775 * MIB))
+    Dash::Cli::App::WorkerPlan.stubs(:snapshot).returns(snapshot)
+
+    assert_empty Dash::Cli::App::WorkerPlan.capture(nil, role, "1.1.1.1", replicas: 2, new_replicas: 1).check_memory!
+  end
+
+  test "the sizing warning names every new container" do
+    snapshot = Dash::Cli::App::WorkerPlan::Snapshot.new(recorded: nil, counts: nil, stats: capped_host(available: 7000 * MIB))
+    Dash::Cli::App::WorkerPlan.stubs(:snapshot).returns(snapshot)
+
+    assert_includes Dash::Cli::App::WorkerPlan.capture(nil, boot_memory_role, "1.1.1.1", replicas: 3, new_replicas: 2).check_memory!,
+      "Could not count the workers of web's running containers on 1.1.1.1, so the 2 new ones were sized without them, as if they ran their count"
+  end
+
+  test "a rollout target whose live containers could not be counted fits both at memory" do
+    snapshot = Dash::Cli::App::WorkerPlan::Snapshot.new(recorded: nil, counts: nil, stats: capped_host(available: 4775 * MIB))
+    Dash::Cli::App::WorkerPlan.stubs(:snapshot).returns(snapshot)
+
+    assert_equal 2, Dash::Cli::App::WorkerPlan.capture(nil, boot_memory_role, "1.1.1.1", replicas: 1, new_replicas: 1, rollout: true).fit
   end
 
   test "growth_shortfall counts only the added workers against what is free" do
@@ -113,6 +259,15 @@ class CliAppWorkerPlanTest < ActiveSupport::TestCase
   end
 
   private
+    def boot_memory_role
+      Dash::Configuration.create_from(config_file: Pathname.new(File.expand_path("../fixtures/deploy_with_boot_memory.yml", __dir__))).role(:web)
+    end
+
+    # 4 CPUs and 8000 MiB.
+    def capped_host(available:)
+      { cpus: 4, memory: { total_bytes: 8000 * MIB, available_bytes: available } }
+    end
+
     def snapshot_with(puma:)
       Dash::Cli::App::WorkerPlan::Snapshot.new(recorded: nil, counts: { "app-web-1" => 4, "app-web-2" => 4, "app-web-3" => 0, "app-web-4" => 5 }, stats: {}, puma: puma)
     end

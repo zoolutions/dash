@@ -201,6 +201,21 @@ class CliAppWorkersTest < CliTestCase
     end
   end
 
+  test "with boot_memory a rollout target is sized for both versions at memory, since neither leaves" do
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
+      .with { |*args| args.join(" ").include?("-latest$'") && args.last == { raise_on_non_zero_exit: false } }
+      .returns("")
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
+      .with { |*args| args.join(" ").include?("docker top \"$name\"") }
+      .returns("\n#{SEPARATOR}\n#{MARKER} app-web-123\nPID COMMAND\n1 puma\n2 puma: cluster worker 0\n#{SEPARATOR}\n\n#{SEPARATOR}\n4\n#{SEPARATOR}\nMemTotal: #{8000 * 1024} kB\nMemAvailable: #{4775 * 1024} kB\n#{SEPARATOR}\n\n#{SEPARATOR}\n\n#{SEPARATOR}\n1.0")
+
+    stdouted { Dash::Cli::App.start([ "rollout", "deploy", "-c", "test/fixtures/deploy_with_boot_memory.yml", "--hosts", "1.1.1.1" ]) }.tap do |output|
+      # A deploy fits 3 (one container at the cap beside a fresh one); a rollout target stays.
+      assert_match "with 2 workers in WEB_CONCURRENCY (computed; 4 CPUs, 7.8 GiB, fit 2)", output
+      assert_match '--env WEB_CONCURRENCY="2"', output
+    end
+  end
+
   test "a role without workers boots exactly as before" do
     SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
       .with { |*args| args.join(" ").include?(SEPARATOR) }
