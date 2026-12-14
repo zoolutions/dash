@@ -189,6 +189,11 @@ class ConfigurationRoleWorkersTest < ActiveSupport::TestCase
     assert_equal 2 * (2 * 560 + 1320 + 480) * MIB, workers.need(1, replicas: 2)
   end
 
+  test "a fit not at_boot counts the container beside at memory too, as without boot_memory" do
+    # 6800 / 2 = 3400 − 560 = 2840 over 1320 → 2
+    assert_equal 2, capped_workers.fit(mem_total: 8000 * MIB, replicas: 1, at_boot: false)
+  end
+
   test "without the overlap boot_memory changes neither the fit nor the need" do
     workers = workers_with("memory" => "1320M", "boot_memory" => "480M", "base_memory" => "560M", "headroom" => "15%", "overlap" => false)
 

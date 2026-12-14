@@ -75,21 +75,22 @@ class Dash::Configuration::Role::Workers
   # The count a host gets: its CPUs times per_cpu, no more than its memory fits, within
   # min and max. Unknown CPUs count as min; no memory budget (or an unknown total) leaves
   # memory out.
-  def count_for(cpus:, mem_total:, replicas:)
+  def count_for(cpus:, mem_total:, replicas:, at_boot: true)
     by_cpu = cpus ? (cpus * per_cpu).floor : min
-    fitting = mem_total && fit(mem_total: mem_total, replicas: replicas)
+    fitting = mem_total && fit(mem_total: mem_total, replicas: replicas, at_boot: at_boot)
 
     clamp([ by_cpu, fitting ].compact.min)
   end
 
   # The largest worker count whose need fits the host's usable memory, or nil without a
   # memory budget. Never below zero. With the overlap, each replica's share holds the old
-  # container at `memory` a worker and the new one beside it at `boot_memory`.
-  def fit(mem_total:, replicas:, overlap: overlap?)
+  # container at `memory` a worker and the new one beside it at `boot_memory`; not
+  # `at_boot`, the one beside stays and grows to `memory` too.
+  def fit(mem_total:, replicas:, overlap: overlap?, at_boot: true)
     return unless memory
 
     per_container = usable(mem_total) / replicas
-    per_worker = overlap ? memory + boot_memory : memory
+    per_worker = overlap ? memory + (at_boot ? boot_memory : memory) : memory
     [ ((per_container - base_memory * (overlap ? 2 : 1)) / per_worker).floor, 0 ].max
   end
 

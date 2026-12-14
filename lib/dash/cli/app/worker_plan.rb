@@ -19,9 +19,12 @@ class Dash::Cli::App::WorkerPlan
   # host, a rollout target. `replicas` is how many containers the host runs once they are
   # up, `new_replicas` how many of them this boot starts. Nothing they run beside stops,
   # so they grow to steady state there and are checked at `memory`, not `boot_memory`.
-  def self.capture(sshkit, role, host, replicas:, new_replicas:)
+  # A `rollout` target runs beside the live version until one of them is removed, so its
+  # fit counts both at `memory`.
+  def self.capture(sshkit, role, host, replicas:, new_replicas:, rollout: false)
     snapshot = snapshot(sshkit, role, host)
-    new(role, host, replicas: replicas, new_replicas: new_replicas, recorded: snapshot.recorded, stats: snapshot.stats, replacing: false)
+    new(role, host, replicas: replicas, new_replicas: new_replicas, recorded: snapshot.recorded, stats: snapshot.stats,
+      replacing: false, rollout: rollout)
   end
 
   # `counts` are the processes matching `process_pattern` per container (nil when the
@@ -85,8 +88,9 @@ class Dash::Cli::App::WorkerPlan
 
   # `recorded` is the count `dash scale workers` left on the host, nil when it left none.
   # `replacing`: the new containers take over from running ones that stop once they are
-  # up, so the preflight checks them at `boot_memory` a worker.
-  def initialize(role, host, replicas:, stats:, recorded: nil, requested: nil, new_replicas: replicas, replacing: true)
+  # up, so the preflight checks them at `boot_memory` a worker. `rollout`: they are a
+  # rollout target, sized to run beside the live version with both at `memory`.
+  def initialize(role, host, replicas:, stats:, recorded: nil, requested: nil, new_replicas: replicas, replacing: true, rollout: false)
     @role = role
     @host = host.to_s
     @replicas = replicas
@@ -95,6 +99,7 @@ class Dash::Cli::App::WorkerPlan
     @stats = stats || {}
     @requested = requested
     @replacing = replacing
+    @rollout = rollout
   end
 
   def replacing?
@@ -132,11 +137,11 @@ class Dash::Cli::App::WorkerPlan
   end
 
   def computed
-    workers.count_for(cpus: cpus, mem_total: mem_total, replicas: replicas)
+    workers.count_for(cpus: cpus, mem_total: mem_total, replicas: replicas, at_boot: !@rollout)
   end
 
   def fit
-    workers.fit(mem_total: mem_total, replicas: replicas) if mem_total
+    workers.fit(mem_total: mem_total, replicas: replicas, at_boot: !@rollout) if mem_total
   end
 
   def cpus

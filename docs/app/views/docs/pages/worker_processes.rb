@@ -67,8 +67,10 @@ class Views::Docs::Pages::WorkerProcesses < DocsUI::Page
         cap) sets `memory` to the cap and `boot_memory` to what a worker weighs
         in a freshly booted container: during a deploy the new container sits
         beside the old one at boot size, not at the cap. `boot_memory` defaults
-        to `memory` and can be no more than it. `fit` assumes the role has the host's memory to itself, so
-        roles that share a host need a `headroom` that leaves room for each other.
+        to `memory` and can be no more than it.
+
+        `fit` assumes the role has the host's memory to itself, so roles that
+        share a host need a `headroom` that leaves room for each other.
         Every deploy sizes each host afresh, unless `dash scale workers` recorded a
         count there (below). The deploy names each host's count and where it came from:
 
@@ -109,7 +111,8 @@ class Views::Docs::Pages::WorkerProcesses < DocsUI::Page
         The new containers count at `boot_memory` a worker, since the old ones
         stop once they are up (`… (700 MiB base + 2 × 400 MiB at boot)`). A
         replica that `dash scale` adds, or a rollout target, runs beside
-        containers that stay, and counts at `memory`.
+        containers that stay, and counts at `memory`; a rollout target's count
+        comes from a fit with both versions at `memory`.
 
         A role that boots after the primary, on a host the primary shares, reads
         `MemAvailable` again once the primary's new container is up.

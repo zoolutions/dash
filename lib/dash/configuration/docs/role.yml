@@ -118,7 +118,8 @@ servers:
     # `memory` is a worker at steady state: its cap, for an app that recycles a worker past
     # a size. `boot_memory` (default: `memory`, never more) is a worker in a freshly booted
     # container, which is much smaller when the cap is high. A worker `dash scale workers`
-    # or the autoscaler adds to a running container counts at `memory`.
+    # or the autoscaler adds to a running container counts at `memory`, and so does a
+    # rollout target, which runs beside the live version: its fit counts both at `memory`.
     #
     # `fit` assumes the role has the host's memory to itself: give roles that share a host
     # a `headroom` that leaves room for each other.
@@ -159,9 +160,9 @@ servers:
     #
     # Before booting a host, the deploy reads its `MemAvailable`. When the new containers'
     # need at `boot_memory` a worker (without the overlap, which `MemAvailable` already
-    # holds) does not fit in it less the headroom, the host fails before `docker run`; `boot/memory_check: warn` lowers
-    # that to a warning. A role that boots after the primary on a host it shares reads it
-    # again once the primary is up. The variable `workers/env` names (`WEB_CONCURRENCY` by
+    # holds) does not fit in it less the headroom, the host fails before `docker run`;
+    # `boot/memory_check: warn` lowers that to a warning. A role that boots after the
+    # primary on a host it shares reads it again once the primary is up. The variable `workers/env` names (`WEB_CONCURRENCY` by
     # default), when the role's `env` sets it by hand, wins over the computed count, with a
     # warning, and `dash scale workers` refuses the role.
     #
