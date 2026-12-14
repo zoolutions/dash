@@ -180,6 +180,23 @@ class CliAppWorkerPlanTest < ActiveSupport::TestCase
     assert_empty Dash::Cli::App::WorkerPlan.capture(nil, boot_memory_role, "1.1.1.1", replicas: 2, new_replicas: 1).check_memory!
   end
 
+  test "a hand-set count was sized by no fit, so uncounted siblings give no sizing warning" do
+    role = boot_memory_role
+    role.stubs(:hand_set_workers).returns("2")
+    snapshot = Dash::Cli::App::WorkerPlan::Snapshot.new(recorded: nil, counts: nil, stats: capped_host(available: 4775 * MIB))
+    Dash::Cli::App::WorkerPlan.stubs(:snapshot).returns(snapshot)
+
+    assert_empty Dash::Cli::App::WorkerPlan.capture(nil, role, "1.1.1.1", replicas: 2, new_replicas: 1).check_memory!
+  end
+
+  test "the sizing warning names every new container" do
+    snapshot = Dash::Cli::App::WorkerPlan::Snapshot.new(recorded: nil, counts: nil, stats: capped_host(available: 7000 * MIB))
+    Dash::Cli::App::WorkerPlan.stubs(:snapshot).returns(snapshot)
+
+    assert_includes Dash::Cli::App::WorkerPlan.capture(nil, boot_memory_role, "1.1.1.1", replicas: 3, new_replicas: 2).check_memory!,
+      "Could not count the workers of web's running containers on 1.1.1.1, so the 2 new ones were sized without them, as if they ran their count"
+  end
+
   test "a rollout target whose live containers could not be counted fits both at memory" do
     snapshot = Dash::Cli::App::WorkerPlan::Snapshot.new(recorded: nil, counts: nil, stats: capped_host(available: 4775 * MIB))
     Dash::Cli::App::WorkerPlan.stubs(:snapshot).returns(snapshot)

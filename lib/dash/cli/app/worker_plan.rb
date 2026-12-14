@@ -242,7 +242,7 @@ class Dash::Cli::App::WorkerPlan
   # warnings to print.
   def check_memory!
     cpu_warnings = [ ("Could not read the CPUs of #{host}, so #{role} boots its min of #{count} #{"worker".pluralize(count)}" if computed? && cpus.nil?),
-      ("Could not count the workers of #{role}'s running containers on #{host}, so the new one was sized without them, as if they ran its count" if sized_beside? && @live_counts.nil? && mem_total) ].compact
+      (unsized_beside_warning if sized_beside? && @live_counts.nil? && mem_total && !hand_set) ].compact
 
     if memory_unreadable?
       cpu_warnings + [ "Could not read the memory of #{host}, so #{role}'s workers were not checked against it" ]
@@ -282,6 +282,12 @@ class Dash::Cli::App::WorkerPlan
   end
 
   private
+    def unsized_beside_warning
+      new_ones = new_replicas == 1 ? "the new one was" : "the #{new_replicas} new ones were"
+      "Could not count the workers of #{role}'s running containers on #{host}, so #{new_ones} sized without them, " \
+        "as if they ran #{new_replicas == 1 ? "its" : "their"} count"
+    end
+
     def preflight(shortfall, fix:, anyway:)
       return [] unless shortfall
       return [ "#{shortfall} - #{anyway} (boot/memory_check: warn)" ] if memory_check == "warn"
