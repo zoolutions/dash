@@ -35,6 +35,8 @@ class Dash::Cli::Scale::ReplicaJoin
   private
     # A new replica gets the count a deploy would boot on the host (the recorded one, else
     # the computed one), and has to fit next to its siblings: the same memory preflight.
+    # With `boot_memory` under the overlap, its fit also counts the siblings at the workers
+    # they run, grown to `memory` (WorkerPlan#fit).
     def plan_workers
       @workers = Dash::Cli::App::WorkerPlan.capture(sshkit, role, host, replicas: @running.size + replicas.size, new_replicas: replicas.size)
       info "Scaling out #{role} on #{host} with #{@workers}"

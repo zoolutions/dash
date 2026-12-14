@@ -18,9 +18,9 @@ class Dash::Cli::App::WorkerPlan
   # containers next to running ones without a boot state of their own: a replica joining a
   # host, a rollout target. `replicas` is how many containers the host runs once they are
   # up, `new_replicas` how many of them this boot starts. Nothing they run beside stops,
-  # so they grow to steady state there and are checked at `memory`, not `boot_memory`.
-  # A `rollout` target runs beside the live version until one of them is removed, so its
-  # fit counts both at `memory` (see #fit).
+  # so they grow to steady state there and are checked at `memory`, not `boot_memory`,
+  # and sized beside the running containers' workers (see #fit). A `rollout` target runs
+  # beside the live version until one of them is removed, so its fit counts both at `memory`.
   def self.capture(sshkit, role, host, replicas:, new_replicas:, rollout: false)
     snapshot = snapshot(sshkit, role, host)
     new(role, host, replicas: replicas, new_replicas: new_replicas, recorded: snapshot.recorded, stats: snapshot.stats,
@@ -144,17 +144,17 @@ class Dash::Cli::App::WorkerPlan
   end
 
   # The largest count the host's memory holds. A rollout target's counts both versions at
-  # `memory`; with `boot_memory` under the overlap, the live version runs the larger count
-  # a deploy's fit gives it, so the target also fits beside the live containers at the
-  # workers they run. Without either, that is the deploy's fit, as it always was.
+  # `memory`. With `boot_memory` under the overlap, containers that start beside ones that
+  # stay (a rollout target, a joining replica) also fit beside them at the workers they
+  # run: those ran the larger count a deploy's fit gave them, and grow to `memory`, while
+  # `MemAvailable` still sees them near boot size. Without either, as it always was.
   def fit
     return unless mem_total
-    return workers.fit(mem_total: mem_total, replicas: replicas) unless @rollout
 
-    both = workers.fit(mem_total: mem_total, replicas: replicas, at_boot: false)
-    return both unless workers.boot_memory? && workers.overlap? && @live_counts.present?
+    shared = workers.fit(mem_total: mem_total, replicas: replicas, at_boot: !@rollout)
+    return shared if replacing? || !(workers.boot_memory? && workers.overlap? && @live_counts.present?)
 
-    [ both, workers.fit_beside(mem_total: mem_total, live_counts: @live_counts, replicas: new_replicas) ].compact.min
+    [ shared, workers.fit_beside(mem_total: mem_total, live_counts: @live_counts, replicas: new_replicas) ].compact.min
   end
 
   def cpus

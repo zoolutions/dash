@@ -119,9 +119,10 @@ servers:
     # a size. `boot_memory` (default: `memory`, never more, and only with `memory`) is a
     # worker in a freshly booted container, which is much smaller when the cap is high. A
     # worker `dash scale workers` or the autoscaler adds to a running container counts at
-    # `memory`, and so does a rollout target, which runs beside the live version: with
-    # `boot_memory` under the overlap, its fit counts both at `memory`, the live containers
-    # at the workers they run.
+    # `memory`, and so do a replica `dash scale` adds and a rollout target, which run beside
+    # containers that stay: a rollout target's fit counts both versions at `memory`, and
+    # with `boot_memory` under the overlap either one fits beside the running containers at
+    # the workers they run.
     #
     # `fit` assumes the role has the host's memory to itself: give roles that share a host
     # a `headroom` that leaves room for each other.
