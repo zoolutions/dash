@@ -369,16 +369,6 @@ class IntegrationTest < ActiveSupport::TestCase
       otel_log_records.select { |r| r["eventName"].present? }
     end
 
-    def wait_for_otel_events(expected:, timeout: 3)
-      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
-      loop do
-        events = otel_events
-        return events if events.length >= expected
-        return events if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
-        sleep 0.1
-      end
-    end
-
     def otel_resource_attributes
       attrs = otel_payloads.first&.dig("resourceLogs", 0, "resource", "attributes") || []
       attrs.to_h { |a| [ a["key"], a.dig("value", "stringValue") ] }
