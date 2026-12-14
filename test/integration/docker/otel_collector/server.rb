@@ -18,7 +18,7 @@ loop do
         content_length = $1.to_i if line =~ /^Content-Length:\s*(\d+)/i
       end
 
-      body = client.read(content_length) if content_length > 0
+      body = content_length > 0 ? client.read(content_length) : nil
 
       if body && !body.empty?
         File.write("#{dir}/#{Process.clock_gettime(Process::CLOCK_REALTIME, :nanosecond)}.json", body)
