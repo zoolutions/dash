@@ -20,11 +20,11 @@ class Dash::Cli::App::WorkerPlan
   # up, `new_replicas` how many of them this boot starts. Nothing they run beside stops,
   # so they grow to steady state there and are checked at `memory`, not `boot_memory`.
   # A `rollout` target runs beside the live version until one of them is removed, so its
-  # fit counts both at `memory`, the live containers at the workers they run.
+  # fit counts both at `memory` (see #fit).
   def self.capture(sshkit, role, host, replicas:, new_replicas:, rollout: false)
     snapshot = snapshot(sshkit, role, host)
     new(role, host, replicas: replicas, new_replicas: new_replicas, recorded: snapshot.recorded, stats: snapshot.stats,
-      replacing: false, rollout: rollout && (snapshot.counts&.values || []))
+      replacing: false, rollout: rollout, live_counts: snapshot.counts&.values)
   end
 
   # `counts` are the processes matching `process_pattern` per container (nil when the
@@ -89,9 +89,10 @@ class Dash::Cli::App::WorkerPlan
   # `recorded` is the count `dash scale workers` left on the host, nil when it left none.
   # `replacing`: the new containers take over from running ones that stop once they are
   # up, so the preflight checks them at `boot_memory` a worker. `rollout`: they are a
-  # rollout target, sized to run beside the live version with both at `memory`; its value
-  # is the workers of each live container, [] when they could not be counted.
-  def initialize(role, host, replicas:, stats:, recorded: nil, requested: nil, new_replicas: replicas, replacing: true, rollout: false)
+  # rollout target, sized to run beside the live version with both at `memory`.
+  # `live_counts` are the workers of each running container, nil when they were not counted.
+  def initialize(role, host, replicas:, stats:, recorded: nil, requested: nil, new_replicas: replicas, replacing: true,
+    rollout: false, live_counts: nil)
     @role = role
     @host = host.to_s
     @replicas = replicas
@@ -101,6 +102,7 @@ class Dash::Cli::App::WorkerPlan
     @requested = requested
     @replacing = replacing
     @rollout = rollout
+    @live_counts = live_counts
   end
 
   def replacing?
@@ -141,14 +143,18 @@ class Dash::Cli::App::WorkerPlan
     workers.count_within(cpus: cpus, fit: fit)
   end
 
-  # The largest count the host's memory holds. A rollout target's: both versions at
-  # `memory`, and no more than fits beside the live containers at the workers they run.
+  # The largest count the host's memory holds. A rollout target's counts both versions at
+  # `memory`; with `boot_memory` under the overlap, the live version runs the larger count
+  # a deploy's fit gives it, so the target also fits beside the live containers at the
+  # workers they run. Without either, that is the deploy's fit, as it always was.
   def fit
     return unless mem_total
     return workers.fit(mem_total: mem_total, replicas: replicas) unless @rollout
 
-    [ workers.fit(mem_total: mem_total, replicas: replicas, at_boot: false),
-      (workers.fit_beside(mem_total: mem_total, live_counts: @rollout, replicas: new_replicas) if @rollout.any?) ].compact.min
+    both = workers.fit(mem_total: mem_total, replicas: replicas, at_boot: false)
+    return both unless workers.boot_memory? && workers.overlap? && @live_counts.present?
+
+    [ both, workers.fit_beside(mem_total: mem_total, live_counts: @live_counts, replicas: new_replicas) ].compact.min
   end
 
   def cpus

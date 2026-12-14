@@ -115,6 +115,25 @@ class CliAppWorkerPlanTest < ActiveSupport::TestCase
     assert_nil plan.memory_shortfall
   end
 
+  test "without boot_memory a rollout target is sized as it always was, whatever the live containers run" do
+    # 16 GiB, 8 CPUs: the overlap fit is 6; beside a live container at 8, 5 would fit.
+    snapshot = Dash::Cli::App::WorkerPlan::Snapshot.new(recorded: nil, counts: { "app-web-1" => 8 },
+      stats: { cpus: 8, memory: { total_bytes: 16 * GIB, available_bytes: 12 * GIB } })
+    Dash::Cli::App::WorkerPlan.stubs(:snapshot).returns(snapshot)
+
+    assert_equal 6, Dash::Cli::App::WorkerPlan.capture(nil, @web, "1.1.1.1", replicas: 1, new_replicas: 1, rollout: true).fit
+  end
+
+  test "with boot_memory and overlap: false a rollout target is sized as one container, as without boot_memory" do
+    role = boot_memory_role
+    role.workers.stubs(:overlap?).returns(false)
+    snapshot = Dash::Cli::App::WorkerPlan::Snapshot.new(recorded: nil, counts: { "app-web-1" => 3 }, stats: capped_host(available: 4775 * MIB))
+    Dash::Cli::App::WorkerPlan.stubs(:snapshot).returns(snapshot)
+
+    # (6800 − 560) / 1320 → 4
+    assert_equal 4, Dash::Cli::App::WorkerPlan.capture(nil, role, "1.1.1.1", replicas: 1, new_replicas: 1, rollout: true).fit
+  end
+
   test "a rollout target whose live containers could not be counted fits both at memory" do
     snapshot = Dash::Cli::App::WorkerPlan::Snapshot.new(recorded: nil, counts: nil, stats: capped_host(available: 4775 * MIB))
     Dash::Cli::App::WorkerPlan.stubs(:snapshot).returns(snapshot)
