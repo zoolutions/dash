@@ -52,14 +52,22 @@ class Views::Docs::Pages::WorkerProcesses < DocsUI::Page
         ```
         count  = clamp(min(floor(cpus × per_cpu), fit), min, max)
         usable = MemTotal × (1 − headroom)
-        need   = replicas × (base_memory + count × memory) × (overlap ? 2 : 1)
+        steady = base_memory + count × memory
+        boot   = base_memory + count × boot_memory
+        need   = replicas × (overlap ? steady + boot : steady)
         fit    = the largest count with need ≤ usable
         ```
 
         `memory` is what one worker costs after warm-up (its private memory, not
         what `ps` shows shared with the master); `base_memory` is the master and
         its preloaded heap, counted once per container. Without `memory` only the
-        CPUs count. `fit` assumes the role has the host's memory to itself, so
+        CPUs count.
+
+        An app that recycles a worker past a size (a memory watcher with a high
+        cap) sets `memory` to the cap and `boot_memory` to what a worker weighs
+        in a freshly booted container: during a deploy the new container sits
+        beside the old one at boot size, not at the cap. `boot_memory` defaults
+        to `memory` and can be no more than it. `fit` assumes the role has the host's memory to itself, so
         roles that share a host need a `headroom` that leaves room for each other.
         Every deploy sizes each host afresh, unless `dash scale workers` recorded a
         count there (below). The deploy names each host's count and where it came from:
@@ -76,7 +84,8 @@ class Views::Docs::Pages::WorkerProcesses < DocsUI::Page
           web:
             hosts: [ 10.0.0.11, 10.0.0.12 ]
             workers:
-              memory: 900M        # per worker, after warm-up
+              memory: 900M        # per worker, after warm-up (its cap)
+              boot_memory: 400M   # per worker in a freshly booted container
               base_memory: 700M   # the master and its preloaded heap
               min: 1
               max: 8
@@ -96,6 +105,11 @@ class Views::Docs::Pages::WorkerProcesses < DocsUI::Page
         web on 10.0.0.11 needs 2.4 GiB for 1 container of 2 workers (700 MiB base + 2 × 900 MiB),
         but 1.4 GiB is free: 2.0 GiB available less 15% headroom (614 MiB of 4.0 GiB)
         ```
+
+        The new containers count at `boot_memory` a worker, since the old ones
+        stop once they are up (`… (700 MiB base + 2 × 400 MiB at boot)`). A
+        replica that `dash scale` adds, or a rollout target, runs beside
+        containers that stay, and counts at `memory`.
 
         A role that boots after the primary, on a host the primary shares, reads
         `MemAvailable` again once the primary's new container is up.

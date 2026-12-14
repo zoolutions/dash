@@ -17,10 +17,11 @@ class Dash::Cli::App::WorkerPlan
   # One plan from one round trip (Commands::App#worker_snapshot), for the paths that boot
   # containers next to running ones without a boot state of their own: a replica joining a
   # host, a rollout target. `replicas` is how many containers the host runs once they are
-  # up, `new_replicas` how many of them this boot starts.
+  # up, `new_replicas` how many of them this boot starts. Nothing they run beside stops,
+  # so they grow to steady state there and are checked at `memory`, not `boot_memory`.
   def self.capture(sshkit, role, host, replicas:, new_replicas:)
     snapshot = snapshot(sshkit, role, host)
-    new(role, host, replicas: replicas, new_replicas: new_replicas, recorded: snapshot.recorded, stats: snapshot.stats)
+    new(role, host, replicas: replicas, new_replicas: new_replicas, recorded: snapshot.recorded, stats: snapshot.stats, replacing: false)
   end
 
   # `counts` are the processes matching `process_pattern` per container (nil when the
@@ -83,7 +84,9 @@ class Dash::Cli::App::WorkerPlan
   end
 
   # `recorded` is the count `dash scale workers` left on the host, nil when it left none.
-  def initialize(role, host, replicas:, stats:, recorded: nil, requested: nil, new_replicas: replicas)
+  # `replacing`: the new containers take over from running ones that stop once they are
+  # up, so the preflight checks them at `boot_memory` a worker.
+  def initialize(role, host, replicas:, stats:, recorded: nil, requested: nil, new_replicas: replicas, replacing: true)
     @role = role
     @host = host.to_s
     @replicas = replicas
@@ -91,6 +94,11 @@ class Dash::Cli::App::WorkerPlan
     @recorded = recorded
     @stats = stats || {}
     @requested = requested
+    @replacing = replacing
+  end
+
+  def replacing?
+    @replacing
   end
 
   def workers
@@ -170,15 +178,18 @@ class Dash::Cli::App::WorkerPlan
 
   # Why the new containers do not fit what the host has free now, or nil when they do or
   # there is nothing to check. `MemAvailable` already holds the running containers, so the
-  # need is the new ones alone, against what is available less the headroom.
+  # need is the new ones alone, against what is available less the headroom: at their boot
+  # size when they replace running ones, else at `memory`.
   def memory_shortfall
     return unless checkable? && mem_total && mem_available
 
-    need = workers.need(count, replicas: new_replicas, overlap: false)
+    at_boot = replacing? && workers.boot_memory?
+    per_worker = at_boot ? workers.boot_memory : workers.memory
+    need = new_replicas * (workers.base_memory + count * per_worker)
     return if need <= room
 
     "#{role} on #{host} needs #{human(need)} for #{new_replicas} #{"container".pluralize(new_replicas)} of #{count} " \
-      "#{"worker".pluralize(count)} (#{human(workers.base_memory)} base + #{count} × #{human(workers.memory)}), but #{free}"
+      "#{"worker".pluralize(count)} (#{human(workers.base_memory)} base + #{count} × #{human(per_worker)}#{" at boot" if at_boot}), but #{free}"
   end
 
   # Why `added` more workers in the running containers (`dash scale workers` by signal: no

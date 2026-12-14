@@ -164,6 +164,43 @@ class ConfigurationRoleWorkersTest < ActiveSupport::TestCase
     assert_equal 2 * (700 + 2 * 900) * MIB, workers.need(2, replicas: 2, overlap: false)
   end
 
+  test "boot_memory defaults to memory, and is nil without a budget" do
+    assert_equal 900 * MIB, workers_with("memory" => "900M").boot_memory
+    assert_nil workers_with({}).boot_memory
+  end
+
+  test "with boot_memory the overlap fits one container at memory beside a fresh one at boot size" do
+    workers = capped_workers
+
+    # usable 6800 MiB − 2 × 560 base = 5680 MiB over 1320 + 480 a worker → 3; halving would give 2
+    assert_equal 3, workers.fit(mem_total: 8000 * MIB, replicas: 1)
+    assert_equal 3, workers.count_for(cpus: 4, mem_total: 8000 * MIB, replicas: 1)
+    assert_equal (3 * 1320 + 560 + 3 * 480 + 560) * MIB, workers.need(3, replicas: 1)
+
+    # usable 3060 MiB − 1120 = 1940 MiB over 1800 → 1
+    assert_equal 1, workers.count_for(cpus: 2, mem_total: 3600 * MIB, replicas: 1)
+  end
+
+  test "with boot_memory and replicas, each container pair shares the usable memory" do
+    workers = capped_workers
+
+    # 6800 / 2 = 3400 − 1120 = 2280 over 1800 → 1
+    assert_equal 1, workers.fit(mem_total: 8000 * MIB, replicas: 2)
+    assert_equal 2 * (2 * 560 + 1320 + 480) * MIB, workers.need(1, replicas: 2)
+  end
+
+  test "without the overlap boot_memory changes neither the fit nor the need" do
+    workers = workers_with("memory" => "1320M", "boot_memory" => "480M", "base_memory" => "560M", "headroom" => "15%", "overlap" => false)
+
+    assert_equal 4, workers.fit(mem_total: 8000 * MIB, replicas: 1)
+    assert_equal (560 + 3 * 1320) * MIB, workers.need(3, replicas: 1)
+  end
+
+  test "boot_need is one fresh container per replica at boot size" do
+    assert_equal 2 * (560 + 3 * 480) * MIB, capped_workers.boot_need(3, replicas: 2)
+    assert_equal (700 + 2 * 900) * MIB, workers_with("memory" => "900M", "base_memory" => "700M").boot_need(2, replicas: 1)
+  end
+
   test "clamp keeps a count within min and max" do
     workers = workers_with("min" => 2, "max" => 4)
 
@@ -175,6 +212,7 @@ class ConfigurationRoleWorkersTest < ActiveSupport::TestCase
   test "to_s summarises the bounds, the variable and the budget" do
     assert_equal "workers 2–8 in WEB_CONCURRENCY, 900M each", workers_with("memory" => "900M", "min" => 2, "max" => 8).to_s
     assert_equal "workers 1+ in WEB_CONCURRENCY", workers_with({}).to_s
+    assert_equal "workers 1–3 in WEB_CONCURRENCY, 1320M each, 480M at boot", capped_workers.to_s
   end
 
   test "invalid values are configuration errors naming the key" do
@@ -183,6 +221,11 @@ class ConfigurationRoleWorkersTest < ActiveSupport::TestCase
       { "memory" => "0M" } => "servers/web/workers/memory: must be more than 0",
       { "memory" => 0 } => "servers/web/workers/memory: must be more than 0",
       { "base_memory" => "-1M" } => "servers/web/workers/base_memory: -1M is not a size",
+      { "memory" => "900M", "boot_memory" => "1G" } => "servers/web/workers/boot_memory: cannot be more than memory (900M)",
+      { "memory" => "900M", "boot_memory" => "0M" } => "servers/web/workers/boot_memory: must be more than 0",
+      { "memory" => "900M", "boot_memory" => 0 } => "servers/web/workers/boot_memory: must be more than 0",
+      { "memory" => "900M", "boot_memory" => "-1M" } => "servers/web/workers/boot_memory: -1M is not a size",
+      { "boot_memory" => "400M" } => "servers/web/workers/boot_memory: needs memory",
       { "headroom" => "100%" } => "servers/web/workers/headroom: must be from 0% to under 100%",
       { "per_cpu" => 0 } => "servers/web/workers/per_cpu: must be more than 0",
       { "per_cpu" => "two" } => "servers/web/workers/per_cpu: must be more than 0",
@@ -235,6 +278,11 @@ class ConfigurationRoleWorkersTest < ActiveSupport::TestCase
   end
 
   private
+    # Workers capped at 1200 MB (plus 10% jitter) that weigh 480 MB in a fresh container.
+    def capped_workers
+      workers_with("memory" => "1320M", "boot_memory" => "480M", "base_memory" => "560M", "headroom" => "15%", "max" => 3)
+    end
+
     def workers_with(config)
       @deploy[:servers]["web"]["workers"] = config
       role(:web).workers
