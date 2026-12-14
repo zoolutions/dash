@@ -306,7 +306,8 @@ class MainTest < IntegrationTest
     end
 
     def assert_otel_logs
-      events = wait_for_otel_events(expected: 6)
+      # Every command has exited, and dash flushes the shipper before it exits: the sink is complete.
+      events = otel_events
       records = otel_log_records
 
       # Resource attributes
