@@ -92,7 +92,8 @@ class CliAppWorkerPlanTest < ActiveSupport::TestCase
   end
 
   test "a rollout target, which runs beside the live version at steady state, is sized with both at memory" do
-    snapshot = Dash::Cli::App::WorkerPlan::Snapshot.new(recorded: nil, counts: { "app-web-1" => 3 }, stats: capped_host(available: 4775 * MIB))
+    # Beside a live container of 1 worker, 3 would fit; both versions at 2 × memory hold 2.
+    snapshot = Dash::Cli::App::WorkerPlan::Snapshot.new(recorded: nil, counts: { "app-web-1" => 1 }, stats: capped_host(available: 4775 * MIB))
     Dash::Cli::App::WorkerPlan.stubs(:snapshot).returns(snapshot)
 
     plan = Dash::Cli::App::WorkerPlan.capture(nil, boot_memory_role, "1.1.1.1", replicas: 1, new_replicas: 1, rollout: true)
@@ -100,6 +101,25 @@ class CliAppWorkerPlanTest < ActiveSupport::TestCase
     assert_equal 2, plan.fit
     assert_equal 2, plan.count
     assert_nil plan.memory_shortfall
+  end
+
+  test "a rollout target beside a live version with more workers fits beside it at memory" do
+    # The live container runs the 3 its deploy fit, and grows to 3 × 1320 + 560 MiB.
+    snapshot = Dash::Cli::App::WorkerPlan::Snapshot.new(recorded: 3, counts: { "app-web-1" => 3 }, stats: capped_host(available: 4775 * MIB))
+    Dash::Cli::App::WorkerPlan.stubs(:snapshot).returns(snapshot)
+
+    plan = Dash::Cli::App::WorkerPlan.capture(nil, boot_memory_role, "1.1.1.1", replicas: 1, new_replicas: 1, rollout: true)
+
+    assert_equal 1, plan.fit
+    assert_equal 1, plan.count
+    assert_nil plan.memory_shortfall
+  end
+
+  test "a rollout target whose live containers could not be counted fits both at memory" do
+    snapshot = Dash::Cli::App::WorkerPlan::Snapshot.new(recorded: nil, counts: nil, stats: capped_host(available: 4775 * MIB))
+    Dash::Cli::App::WorkerPlan.stubs(:snapshot).returns(snapshot)
+
+    assert_equal 2, Dash::Cli::App::WorkerPlan.capture(nil, boot_memory_role, "1.1.1.1", replicas: 1, new_replicas: 1, rollout: true).fit
   end
 
   test "growth_shortfall counts only the added workers against what is free" do

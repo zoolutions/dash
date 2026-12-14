@@ -75,23 +75,36 @@ class Dash::Configuration::Role::Workers
   # The count a host gets: its CPUs times per_cpu, no more than its memory fits, within
   # min and max. Unknown CPUs count as min; no memory budget (or an unknown total) leaves
   # memory out.
-  def count_for(cpus:, mem_total:, replicas:, at_boot: true)
-    by_cpu = cpus ? (cpus * per_cpu).floor : min
-    fitting = mem_total && fit(mem_total: mem_total, replicas: replicas, at_boot: at_boot)
+  def count_for(cpus:, mem_total:, replicas:)
+    count_within cpus: cpus, fit: mem_total && fit(mem_total: mem_total, replicas: replicas)
+  end
 
-    clamp([ by_cpu, fitting ].compact.min)
+  # The CPU count within a fit (nil: no memory limit), min and max.
+  def count_within(cpus:, fit:)
+    by_cpu = cpus ? (cpus * per_cpu).floor : min
+    clamp([ by_cpu, fit ].compact.min)
   end
 
   # The largest worker count whose need fits the host's usable memory, or nil without a
   # memory budget. Never below zero. With the overlap, each replica's share holds the old
   # container at `memory` a worker and the new one beside it at `boot_memory`; not
-  # `at_boot`, the one beside stays and grows to `memory` too.
+  # `at_boot`, both stay and grow to `memory`.
   def fit(mem_total:, replicas:, overlap: overlap?, at_boot: true)
     return unless memory
 
     per_container = usable(mem_total) / replicas
     per_worker = overlap ? memory + (at_boot ? boot_memory : memory) : memory
     [ ((per_container - base_memory * (overlap ? 2 : 1)) / per_worker).floor, 0 ].max
+  end
+
+  # The largest worker count for `replicas` new containers beside running ones of the role
+  # (`live_counts`, their workers each) that stay, with every container grown to `memory` a
+  # worker, or nil without a memory budget. Never below zero.
+  def fit_beside(mem_total:, live_counts:, replicas:)
+    return unless memory
+
+    live = live_counts.sum { |count| base_memory + count * memory }
+    [ ((usable(mem_total) - live - replicas * base_memory) / (replicas * memory)).floor, 0 ].max
   end
 
   # Bytes the role's containers on a host need at `count` workers each: with the overlap,

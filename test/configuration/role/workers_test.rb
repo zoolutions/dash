@@ -194,6 +194,22 @@ class ConfigurationRoleWorkersTest < ActiveSupport::TestCase
     assert_equal 2, capped_workers.fit(mem_total: 8000 * MIB, replicas: 1, at_boot: false)
   end
 
+  test "fit_beside fits new containers beside running ones that grow to memory" do
+    # 6800 − (560 + 3 × 1320) − 560 = 1720 over 1320 → 1
+    assert_equal 1, capped_workers.fit_beside(mem_total: 8000 * MIB, live_counts: [ 3 ], replicas: 1)
+    # 6800 − (560 + 1320) − 560 = 4360 over 1320 → 3
+    assert_equal 3, capped_workers.fit_beside(mem_total: 8000 * MIB, live_counts: [ 1 ], replicas: 1)
+    # two new containers beside two at 1: 6800 − 2 × 1880 − 2 × 560 = 1920 over 2 × 1320 → 0
+    assert_equal 0, capped_workers.fit_beside(mem_total: 8000 * MIB, live_counts: [ 1, 1 ], replicas: 2)
+    assert_nil workers_with({}).fit_beside(mem_total: 8000 * MIB, live_counts: [ 3 ], replicas: 1)
+  end
+
+  test "count_within takes the CPUs and a fit, within min and max" do
+    assert_equal 1, capped_workers.count_within(cpus: 4, fit: 1)
+    assert_equal 3, capped_workers.count_within(cpus: 4, fit: nil)
+    assert_equal 1, capped_workers.count_within(cpus: nil, fit: 5)
+  end
+
   test "without the overlap boot_memory changes neither the fit nor the need" do
     workers = workers_with("memory" => "1320M", "boot_memory" => "480M", "base_memory" => "560M", "headroom" => "15%", "overlap" => false)
 
