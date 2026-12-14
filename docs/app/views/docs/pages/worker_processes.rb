@@ -110,7 +110,7 @@ class Views::Docs::Pages::WorkerProcesses < DocsUI::Page
 
         The new containers count at `boot_memory` a worker, since the old ones
         stop once they are up (`… (700 MiB base + 2 × 400 MiB at boot)`). A
-        replica that `dash scale` adds, or a rollout target, runs beside
+        replica that `dash scale set` adds, or a rollout target, runs beside
         containers that stay, and counts at `memory`. A rollout target's count
         comes from a fit with both versions at `memory`; with `boot_memory`
         under the overlap, either one also fits beside the running containers

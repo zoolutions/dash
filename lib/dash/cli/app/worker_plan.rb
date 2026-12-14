@@ -152,9 +152,14 @@ class Dash::Cli::App::WorkerPlan
     return unless mem_total
 
     shared = workers.fit(mem_total: mem_total, replicas: replicas, at_boot: !@rollout)
-    return shared if replacing? || !(workers.boot_memory? && workers.overlap? && @live_counts.present?)
+    return shared unless sized_beside? && @live_counts.present?
 
     [ shared, workers.fit_beside(mem_total: mem_total, live_counts: @live_counts, replicas: new_replicas) ].compact.min
+  end
+
+  # Whether the fit also counts the running containers at the workers they run.
+  def sized_beside?
+    !replacing? && workers.boot_memory? && workers.overlap?
   end
 
   def cpus
@@ -236,7 +241,8 @@ class Dash::Cli::App::WorkerPlan
   # unless `boot/memory_check: warn` (the role's, else the top-level one), and returns the
   # warnings to print.
   def check_memory!
-    cpu_warnings = [ ("Could not read the CPUs of #{host}, so #{role} boots its min of #{count} #{"worker".pluralize(count)}" if computed? && cpus.nil?) ].compact
+    cpu_warnings = [ ("Could not read the CPUs of #{host}, so #{role} boots its min of #{count} #{"worker".pluralize(count)}" if computed? && cpus.nil?),
+      ("Could not count the workers of #{role}'s running containers on #{host}, so the new one was sized without them, as if they ran its count" if sized_beside? && @live_counts.nil? && mem_total) ].compact
 
     if memory_unreadable?
       cpu_warnings + [ "Could not read the memory of #{host}, so #{role}'s workers were not checked against it" ]

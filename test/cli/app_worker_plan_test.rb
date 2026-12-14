@@ -160,6 +160,26 @@ class CliAppWorkerPlanTest < ActiveSupport::TestCase
     assert_equal 3, Dash::Cli::App::WorkerPlan.capture(nil, @web, "1.1.1.1", replicas: 2, new_replicas: 1).fit
   end
 
+  test "with boot_memory a joining replica whose siblings could not be counted warns that it was sized without them" do
+    snapshot = Dash::Cli::App::WorkerPlan::Snapshot.new(recorded: nil, counts: nil, stats: capped_host(available: 4775 * MIB))
+    Dash::Cli::App::WorkerPlan.stubs(:snapshot).returns(snapshot)
+
+    plan = Dash::Cli::App::WorkerPlan.capture(nil, boot_memory_role, "1.1.1.1", replicas: 2, new_replicas: 1)
+
+    assert_includes plan.check_memory!, "Could not count the workers of web's running containers on 1.1.1.1, " \
+      "so the new one was sized without them, as if they ran its count"
+  end
+
+  test "a joining replica without boot_memory, or beside counted siblings, has no such warning" do
+    uncounted = Dash::Cli::App::WorkerPlan::Snapshot.new(recorded: nil, counts: nil, stats: { cpus: 8, memory: { total_bytes: 16 * GIB, available_bytes: 12 * GIB } })
+    Dash::Cli::App::WorkerPlan.stubs(:snapshot).returns(uncounted)
+    assert_empty Dash::Cli::App::WorkerPlan.capture(nil, @web, "1.1.1.1", replicas: 2, new_replicas: 1).check_memory!
+
+    counted = Dash::Cli::App::WorkerPlan::Snapshot.new(recorded: nil, counts: { "app-web-1" => 1 }, stats: capped_host(available: 4775 * MIB))
+    Dash::Cli::App::WorkerPlan.stubs(:snapshot).returns(counted)
+    assert_empty Dash::Cli::App::WorkerPlan.capture(nil, boot_memory_role, "1.1.1.1", replicas: 2, new_replicas: 1).check_memory!
+  end
+
   test "a rollout target whose live containers could not be counted fits both at memory" do
     snapshot = Dash::Cli::App::WorkerPlan::Snapshot.new(recorded: nil, counts: nil, stats: capped_host(available: 4775 * MIB))
     Dash::Cli::App::WorkerPlan.stubs(:snapshot).returns(snapshot)
