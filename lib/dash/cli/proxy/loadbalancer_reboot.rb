@@ -89,6 +89,7 @@ class Dash::Cli::Proxy::LoadbalancerReboot
       return false unless owner == DASH.loadbalancer_config.owner_token
 
       info "Re-registering #{DASH.config.service} with the load balancer on #{host}..."
+      Dash::Cli::App::DenyRules.new(host, DASH.loadbalancer_config, sshkit).run
       execute *DASH.loadbalancer.deploy(targets: DASH.loadbalancer_config.target_hosts)
       true
     end

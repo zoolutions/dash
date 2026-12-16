@@ -15,6 +15,7 @@ class Dash::Cli::Proxy::LoadbalancerDeploy
   def run
     Dash::Cli::Proxy::LoadbalancerClaim.new(host, sshkit).claim_service
     info "Deploying to loadbalancer on #{host} with targets: #{@targets.join(', ')}"
+    Dash::Cli::App::DenyRules.new(host, DASH.loadbalancer_config, sshkit).run
     execute *DASH.loadbalancer.deploy(targets: @targets)
   end
 end

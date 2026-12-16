@@ -508,6 +508,52 @@ proxy:
   # only their shape, not their syntax.
   deny_user_agents:
     - 'BadBot/.*'
+
+  # Network deny rules
+  #
+  # Refuse whole networks with a 403, for some of this service's hosts or for all
+  # of them. A rule names autonomous systems (`asns`), addresses and ranges (`ips`),
+  # or both, and `hosts` when it should apply to those hosts only; without
+  # `hosts` it covers every host this service serves. Host names are exact,
+  # lowercase and without a port or a wildcard. Checked after `deny_ips` and
+  # before `deny_user_agents`.
+  #
+  # ASNs are never looked up during a deploy. `dash proxy networks refresh`
+  # asks RIPEstat for each ASN's announced prefixes and holder name, and writes
+  # them to `.dash/deny_networks.lock.yml`. Commit that file: every deploy reads
+  # only the lock, so a deploy does not depend on RIPEstat and a prefix change is
+  # a diff you review. An ASN that is not in the lock fails every dash command
+  # until you run the refresh. Prefixes drift as networks change hands, so run
+  # it again from time to time. It prints each ASN's holder: check it, a
+  # mistyped number refuses someone else's network.
+  #
+  # Loading the configuration fails when a rule would refuse a known crawler
+  # address (Googlebot, Bingbot, Meta's crawler) or an address listed in
+  # `never_block`. Set `crawler_guard: false` on a rule that should refuse a
+  # crawler's network anyway. `never_block` always applies.
+  #
+  # A change reaches the proxy the way `deny_ips` does: with a loadbalancer,
+  # `dash proxy loadbalancer deploy` (or `dash deploy`); without one, the next
+  # `dash deploy` or `dash app boot`.
+  #
+  # These rules stop traffic that comes from networks you can name, such as a
+  # cloud provider's. They do not stop declared crawlers, which honour
+  # `robots.txt` instead, nor scrapers that send each request from a different
+  # residential address and so have no network to list.
+  deny_networks:
+    never_block:
+      - 198.51.100.10          # our uptime monitor
+    rules:
+      - hosts:                 # optional: omit for every host this service serves
+          - shop.example.com
+          - www.shop.example.com
+        asns:
+          - 64496
+          - 64511
+        ips:
+          - 203.0.113.0/24
+      - asns: [ 64500 ]
+        crawler_guard: false   # this rule may cover the built-in crawler addresses
   #
   # ### Notes
   # - The health check path is served without an address check and without a rate
@@ -517,7 +563,9 @@ proxy:
   # - When a loadbalancer is configured, all of this moves to the loadbalancer:
   #   the per-host proxies see the loadbalancer as their peer, so an allow list
   #   there would refuse every request and one rate limiter would count the whole
-  #   fleet as a single client.
+  #   fleet as a single client. `deny_networks` then comes from the root `proxy`
+  #   block only.
+  # - `deny_networks` cannot be set on an accessory's proxy.
 
 
   # ==========================================================================
@@ -866,7 +914,7 @@ proxy:
                                    # below already embeds its ghcr.io host
     repository: ghcr.io/zoolutions/dash-proxy # Container repository for the
                                    # dash-proxy image (this is the default)
-    version: v1.1.0.7              # Version tag of the dash-proxy image to use.
+    version: v1.1.0.8              # Version tag of the dash-proxy image to use.
                                    # Defaults to the minimum version this gem
                                    # requires - only pin it to roll forward early,
                                    # never below the default

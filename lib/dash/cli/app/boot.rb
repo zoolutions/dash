@@ -127,6 +127,7 @@ class Dash::Cli::App::Boot
         raise Dash::Cli::BootError, "Failed to get endpoint for #{role} on #{host}, did the container boot?" if endpoints.any?(&:empty?)
 
         run_hook "pre-proxy-deploy", hosts: host.to_s, role: role.name
+        Dash::Cli::App::DenyRules.new(host, role.proxy, sshkit).run
         info "Deploying #{role} on #{host} via dash-proxy (waiting up to #{DASH.config.deploy_timeout}s for it to become healthy)..."
         timing_healthy { execute *app.deploy(targets: endpoints) }
         run_hook "post-proxy-deploy", hosts: host.to_s, role: role.name

@@ -1,0 +1,50 @@
+service: app
+image: app
+servers:
+  - vm1
+  - vm2: [ tag1, tag2 ]
+env:
+  clear:
+    CLEAR_TOKEN: 4321
+    CLEAR_TAG: ""
+    HOST_TOKEN: "${HOST_TOKEN}"
+  secret:
+    - SECRET_TOKEN
+    - INTERPOLATED_SECRET1
+    - INTERPOLATED_SECRET2
+    - INTERPOLATED_SECRET3
+    - INTERPOLATED_SECRET4
+  tags:
+    tag1:
+      CLEAR_TAG: tagged
+    tag2:
+      secret:
+        - SECRET_TAG
+asset_path: /usr/share/nginx/html/versions:ro
+hooks_output:
+  pre-deploy: :verbose
+  pre-build: :quiet
+deploy_timeout: 2
+drain_timeout: 2
+readiness_delay: 0
+output:
+  file:
+    path: /tmp/kamal-deploy-logs
+  otel:
+    endpoint: http://otel_collector:4318
+proxy:
+  host: blocked.example.com,open.example.com
+  loadbalancer: false
+  # The integration load balancer and the inner Docker networks only ever hand
+  # dash-proxy a private address, so these ranges cover every client here.
+  deny_networks:
+    rules:
+      - hosts: [ blocked.example.com ]
+        ips: [ 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 ]
+registry:
+  server: localhost:5000
+builder:
+  driver: docker
+  arch: <%= Dash::Utils.docker_arch %>
+  args:
+    COMMIT_SHA: <%= `git rev-parse HEAD` %>

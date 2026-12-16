@@ -121,6 +121,16 @@ proxy:
     - 203.0.113.0/24
   deny_user_agents:
     - 'BadBot/.*'
+  # Literal ips only: an ASN would need .dash/deny_networks.lock.yml in the
+  # working directory, and the canaries load this fixture from the repo root.
+  deny_networks:
+    never_block:
+      - 198.51.100.10
+    rules:
+      - hosts:
+          - www.example.com
+        ips:
+          - 192.0.2.0/24
   client_ip:
     header: CF-Connecting-IP
     trusted_proxies:

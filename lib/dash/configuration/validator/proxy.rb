@@ -476,6 +476,14 @@ class Dash::Configuration::Validator::Proxy < Dash::Configuration::Validator
         return true
       end
 
+      # The example's rules are an array of hashes, which the example walk only
+      # type-checks - a misspelt `hosts` would be ignored and widen its rule to
+      # every host. validate_deny_networks! does the semantic checking.
+      if key.to_s == "deny_networks"
+        validate_deny_networks_shape! value
+        return true
+      end
+
       return false unless key.to_s == "rate_limit"
 
       validate_type! value, Hash
@@ -501,9 +509,14 @@ class Dash::Configuration::Validator::Proxy < Dash::Configuration::Validator
       rate_limit = config["rate_limit"] || {}
       trusted_proxies = Array(client_ip["trusted_proxies"])
       rate_limited = rate_limit["requests"].present?
+      deny_networks = config["deny_networks"].is_a?(Hash) ? config["deny_networks"] : {}
+      # Address rules of any kind: each keys on the client address and each is
+      # skipped on the health check path.
+      denying = deny_ips.any? || Array(deny_networks["rules"]).any?
 
       with_context("allow_ips") { allow_ips.each { |entry| validate_ip_entry! entry } }
       with_context("deny_ips") { deny_ips.each { |entry| validate_ip_entry! entry } }
+      validate_deny_networks! deny_networks if config.key?("deny_networks")
       with_context("rate_limit") { with_context("exempt") { Array(rate_limit["exempt"]).each { |entry| validate_ip_entry! entry } } }
 
       # The patterns are deliberately not compiled - Go's RE2 and Ruby's Onigmo
@@ -531,8 +544,8 @@ class Dash::Configuration::Validator::Proxy < Dash::Configuration::Validator
           end
         end
 
-        if trusted_proxies.any? && allow_ips.empty? && deny_ips.empty? && !rate_limited
-          error "trusted_proxies has no effect without allow_ips, deny_ips or rate_limit"
+        if trusted_proxies.any? && allow_ips.empty? && !denying && !rate_limited
+          error "trusted_proxies has no effect without allow_ips, deny_ips, deny_networks or rate_limit"
         end
 
         # Unconditional: even without allow_ips/rate_limit, dash-proxy rewrites
@@ -556,12 +569,93 @@ class Dash::Configuration::Validator::Proxy < Dash::Configuration::Validator
       # dash-proxy serves the health check path without an address check and
       # without a rate limit so deploys keep working, which makes '/' a hole
       # straight through all three features.
-      if (allow_ips.any? || deny_ips.any? || rate_limited) && config.dig("healthcheck", "path") == "/"
+      if (allow_ips.any? || denying || rate_limited) && config.dig("healthcheck", "path") == "/"
         with_context("healthcheck") do
-          error "path cannot be '/' when allow_ips, deny_ips or rate_limit is set, " \
+          error "path cannot be '/' when allow_ips, deny_ips, deny_networks or rate_limit is set, " \
             "as that path is served without an address check or a rate limit"
         end
       end
+    end
+
+    DENY_NETWORKS_KEYS = %w[ rules never_block ].freeze
+    DENY_RULE_KEYS = %w[ hosts asns ips crawler_guard ].freeze
+    MAX_ASN = 4_294_967_295
+
+    # A label of a host name dash-proxy accepts in a deny rule (validDynamicDomain),
+    # lowercase because the gem writes the document the proxy compares against.
+    HOST_LABEL = /[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?/
+    DENY_RULE_HOST = /\A#{HOST_LABEL}(?:\.#{HOST_LABEL})+\z/
+
+    def validate_deny_networks_shape!(deny_networks)
+      validate_type! deny_networks, Hash
+      unknown_keys_error(deny_networks.keys - DENY_NETWORKS_KEYS) if (deny_networks.keys - DENY_NETWORKS_KEYS).any?
+
+      with_context("never_block") { validate_array_of! deny_networks["never_block"], String } if deny_networks.key?("never_block")
+      return unless deny_networks.key?("rules")
+
+      with_context("rules") do
+        validate_type! deny_networks["rules"], Array
+
+        deny_networks["rules"].each_with_index do |rule, index|
+          with_context(index) do
+            validate_type! rule, Hash
+            unknown_keys_error(rule.keys - DENY_RULE_KEYS) if (rule.keys - DENY_RULE_KEYS).any?
+
+            with_context("hosts") { validate_array_of! rule["hosts"], String } if rule.key?("hosts")
+            with_context("asns") { validate_array_of! rule["asns"], Integer } if rule.key?("asns")
+            with_context("ips") { validate_array_of! rule["ips"], String } if rule.key?("ips")
+            with_context("crawler_guard") { validate_type! rule["crawler_guard"], TrueClass } if rule.key?("crawler_guard")
+          end
+        end
+      end
+    end
+
+    # The shape is already checked (validate_deny_networks_shape!). The ASNs are
+    # resolved, and the crawler guard runs, when the configuration loads
+    # (Dash::Configuration#ensure_deny_networks_resolve) - they need the lock.
+    def validate_deny_networks!(deny_networks)
+      with_context("deny_networks") do
+        # An accessory is never behind the upload that delivers the rules file.
+        error "cannot be set on an accessory's proxy" if context.start_with?("accessories/")
+
+        with_context("never_block") { Array(deny_networks["never_block"]).each { |entry| validate_network_entry! entry } }
+
+        Array(deny_networks["rules"]).each_with_index do |rule, index|
+          with_context("rules") { with_context(index) { validate_deny_rule! rule } }
+        end
+      end
+    end
+
+    def validate_deny_rule!(rule)
+      error "needs asns or ips" if Array(rule["asns"]).empty? && Array(rule["ips"]).empty?
+
+      with_context("asns") do
+        Array(rule["asns"]).each { |asn| error "#{asn} is not an AS number" unless asn.between?(1, MAX_ASN) }
+      end
+
+      with_context("ips") { Array(rule["ips"]).each { |entry| validate_network_entry! entry } }
+
+      if rule.key?("hosts")
+        with_context("hosts") do
+          # dash-proxy refuses an empty list rather than widening the rule.
+          error "cannot be empty - leave hosts out for a rule that covers every host" if rule["hosts"].empty?
+          rule["hosts"].each { |host| validate_deny_rule_host! host }
+        end
+      end
+    end
+
+    # Whether the service serves the host is checked across every role, once the
+    # blocks are merged (Dash::Configuration#ensure_deny_rule_hosts_are_served):
+    # a role's block replaces the root's hosts but inherits the root's rules.
+    def validate_deny_rule_host!(host)
+      unless host.to_s.match?(DENY_RULE_HOST)
+        error "'#{host}' is not a host name - write it lowercase, with at least two labels and no port or wildcard"
+      end
+    end
+
+    def validate_network_entry!(entry)
+      validate_ip_entry! entry
+      error "'#{entry}' is a default route - it would refuse every address" if default_route?(entry)
     end
 
     # IPAddr is looser than the proxy's netip parsing in two ways that matter: it

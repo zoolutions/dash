@@ -48,6 +48,7 @@ class Dash::Cli::Scale::ReplicaLeave
     def leave_proxy
       staying = @running - leaving.keys
       targets = Dash::Cli::App::RunningTargets.new(sshkit, role: role, host: host).container_ids(replicas: staying)
+      Dash::Cli::App::DenyRules.new(host, role.proxy, sshkit).run
       execute *app.deploy(targets: targets.map { |id| id[0, SHORT_CONTAINER_ID_LENGTH] })
     end
 
