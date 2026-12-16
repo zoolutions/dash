@@ -75,6 +75,13 @@ class ConfigurationProxyRedirectsSourceTest < ActiveSupport::TestCase
     end
   end
 
+  # Go's url.Parse takes these; Ruby's URI.parse does not, so the check must not use it.
+  test "redirects_source accepts an IDN host and a non-ASCII path" do
+    [ "https://münchen.example/redirects", "http://api.example.com/omdirigeringar/å" ].each do |source|
+      assert_equal source, deploy_options("redirects_source" => { "source" => source })[:"redirects-source"]
+    end
+  end
+
   test "redirects_source interval accepts the proxy minimum" do
     assert_equal "10s", deploy_options("redirects_source" => { "source" => "/redirects", "interval" => 10 })[:"redirects-interval"]
   end

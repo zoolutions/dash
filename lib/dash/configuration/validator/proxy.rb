@@ -900,15 +900,14 @@ class Dash::Configuration::Validator::Proxy < Dash::Configuration::Validator
     end
 
     # A URL needs a host: dash-proxy refuses one without (url.Parse →
-    # Hostname() == ""), and only after the SSH round trip.
-    def valid_ssl_domains_source?(source)
-      return false unless source.is_a?(String)
-      return true if source.start_with?("/")
+    # Hostname() == ""), and only after the SSH round trip. A regex, not
+    # URI.parse: Ruby's parser refuses IDN hosts and non-ASCII paths that Go's
+    # accepts. Optional userinfo, then a host that is not empty or a bare port,
+    # then the path, query or fragment.
+    SOURCE_URL = %r{\Ahttps?://(?:[^\s/?#@]*@)?[^\s/?#:@][^\s/?#@]*(?:[/?#]\S*)?\z}i
 
-      uri = URI.parse(source)
-      %w[ http https ].include?(uri.scheme&.downcase) && uri.host.present?
-    rescue URI::InvalidURIError
-      false
+    def valid_ssl_domains_source?(source)
+      source.is_a?(String) && (source.start_with?("/") || source.match?(SOURCE_URL))
     end
 
     def ensure_valid_bind_ips(bind_ips)

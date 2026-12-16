@@ -104,7 +104,7 @@ class ConfigurationProxyDenySourceTest < ActiveSupport::TestCase
   end
 
   test "deny_source source must be a path or http url" do
-    [ "example.com/deny", "ftp://example.com/deny", "deny", "http://:8080/deny", "https:///deny" ].each do |source|
+    [ "example.com/deny", "ftp://example.com/deny", "deny", "http://:8080/deny", "https:///deny", "http://user@/deny" ].each do |source|
       error = assert_raises(Dash::ConfigurationError, "expected #{source.inspect} to be rejected") do
         configuration "deny_source" => { "source" => source }
       end
@@ -122,6 +122,13 @@ class ConfigurationProxyDenySourceTest < ActiveSupport::TestCase
       end
 
       assert_match "interval", error.message
+    end
+  end
+
+  # Go's url.Parse takes these; Ruby's URI.parse does not, so the check must not use it.
+  test "deny_source accepts an IDN host and a non-ASCII path" do
+    [ "https://münchen.example/deny", "https://app.example.com/spärr" ].each do |source|
+      assert_equal source, deploy_options("deny_source" => { "source" => source })[:"deny-source"]
     end
   end
 

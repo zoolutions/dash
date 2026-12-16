@@ -441,7 +441,7 @@ class ConfigurationProxyTest < ActiveSupport::TestCase
   end
 
   test "ssl_domains source accepts http and https urls" do
-    [ "http://app.internal/domains", "https://app.example.com/api/v1/kamal/domains" ].each do |source|
+    [ "http://app.internal/domains", "https://app.example.com/api/v1/kamal/domains", "https://münchen.example/domains", "https://app.example.com/domäner" ].each do |source|
       @deploy[:proxy] = { "ssl" => true, "host" => "example.com", "ssl_domains" => { "source" => source } }
       assert_equal source, config.proxy.deploy_options[:"tls-domains-source"]
     end
