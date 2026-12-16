@@ -104,6 +104,7 @@ class Dash::Configuration
     ensure_boot_wait_paces_something
     ensure_rate_limit_can_identify_clients
     ensure_deny_networks_resolve
+    ensure_role_deny_rules_reach_the_load_balancer
     ensure_deny_rule_hosts_are_served
     ensure_intercepted_errors_have_pages
     ensure_sleep_has_a_docker_socket
@@ -706,6 +707,7 @@ class Dash::Configuration
         features << "rate_limit" if proxy_config.dig("rate_limit", "requests").present?
         features << "deny_ips" if proxy_config["deny_ips"].present?
         features << "deny_networks" if proxy_config.dig("deny_networks", "rules").present?
+        features << "deny_source" if proxy_config["deny_source"].present?
 
         [ role.name, features ] if features.any?
       end
@@ -729,11 +731,19 @@ class Dash::Configuration
     def ensure_deny_networks_resolve
       deny_rule_proxies.each { |proxy| proxy.deny_networks&.rules }
 
-      # Behind a load balancer the edge options come from the root block alone,
-      # so a role's own rules would be dropped without a word.
-      if load_balancing? && (role = roles.find { |role| role.running_proxy? && role.specialized_proxy.proxy_config.key?("deny_networks") })
-        raise Dash::ConfigurationError, "servers/#{role.name}/proxy/deny_networks has no effect with a load balancer, " \
-          "which applies the root proxy block's deny_networks to every host - move the rules there"
+      true
+    end
+
+    # Behind a load balancer the edge options come from the root block alone,
+    # so a role's own deny rules would be dropped without a word.
+    def ensure_role_deny_rules_reach_the_load_balancer
+      return true unless load_balancing?
+
+      %w[ deny_networks deny_source ].each do |key|
+        if (role = roles.find { |role| role.running_proxy? && role.specialized_proxy.proxy_config.key?(key) })
+          raise Dash::ConfigurationError, "servers/#{role.name}/proxy/#{key} has no effect with a load balancer, " \
+            "which applies the root proxy block's #{key} to every host - move it there"
+        end
       end
 
       true

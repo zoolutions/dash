@@ -36,6 +36,10 @@ class Dash::Configuration::Validator::Proxy < Dash::Configuration::Validator
         validate_redirects_source! config["redirects_source"]
       end
 
+      if config["deny_source"]
+        validate_deny_source! config["deny_source"]
+      end
+
       if config["basic_auth"].is_a?(Hash)
         validate_basic_auth! config["basic_auth"]
       end
@@ -131,6 +135,24 @@ class Dash::Configuration::Validator::Proxy < Dash::Configuration::Validator
         end
 
         if (interval = redirects_source["interval"]) && (!interval.is_a?(Integer) || interval < 10)
+          error "interval must be an integer of at least 10 seconds"
+        end
+      end
+    end
+
+    # Same shape and interval floor as redirects_source: dash-proxy's
+    # MinDenyInterval is 10s as well.
+    def validate_deny_source!(deny_source)
+      with_context("deny_source") do
+        source = deny_source["source"]
+
+        if source.blank?
+          error "Missing source setting (required when deny_source is set)"
+        elsif !valid_ssl_domains_source?(source)
+          error "source must be a path starting with '/' or an http(s) URL"
+        end
+
+        if (interval = deny_source["interval"]) && (!interval.is_a?(Integer) || interval < 10)
           error "interval must be an integer of at least 10 seconds"
         end
       end
@@ -511,8 +533,9 @@ class Dash::Configuration::Validator::Proxy < Dash::Configuration::Validator
       rate_limited = rate_limit["requests"].present?
       deny_networks = config["deny_networks"].is_a?(Hash) ? config["deny_networks"] : {}
       # Address rules of any kind: each keys on the client address and each is
-      # skipped on the health check path.
-      denying = deny_ips.any? || Array(deny_networks["rules"]).any?
+      # skipped on the health check path. A deny_source is one even while its
+      # list is empty - the application can publish rules at any time.
+      denying = deny_ips.any? || Array(deny_networks["rules"]).any? || config["deny_source"].present?
 
       with_context("allow_ips") { allow_ips.each { |entry| validate_ip_entry! entry } }
       with_context("deny_ips") { deny_ips.each { |entry| validate_ip_entry! entry } }
@@ -545,7 +568,7 @@ class Dash::Configuration::Validator::Proxy < Dash::Configuration::Validator
         end
 
         if trusted_proxies.any? && allow_ips.empty? && !denying && !rate_limited
-          error "trusted_proxies has no effect without allow_ips, deny_ips, deny_networks or rate_limit"
+          error "trusted_proxies has no effect without allow_ips, deny_ips, deny_networks, deny_source or rate_limit"
         end
 
         # Unconditional: even without allow_ips/rate_limit, dash-proxy rewrites
@@ -571,7 +594,7 @@ class Dash::Configuration::Validator::Proxy < Dash::Configuration::Validator
       # straight through all three features.
       if (allow_ips.any? || denying || rate_limited) && config.dig("healthcheck", "path") == "/"
         with_context("healthcheck") do
-          error "path cannot be '/' when allow_ips, deny_ips, deny_networks or rate_limit is set, " \
+          error "path cannot be '/' when allow_ips, deny_ips, deny_networks, deny_source or rate_limit is set, " \
             "as that path is served without an address check or a rate limit"
         end
       end

@@ -79,6 +79,8 @@ class Dash::Configuration::Proxy
     "deny-ip": :edge,
     "deny-user-agent": :edge,
     "deny-rules-file": :edge,
+    "deny-source": :edge,
+    "deny-interval": :edge,
     "trusted-proxy": :edge,
     "client-ip-header": :edge,
     "rate-limit": :edge,
@@ -639,6 +641,10 @@ class Dash::Configuration::Proxy
         # Host-scoped network rules, read by dash-proxy's CLI from a file the
         # deploy uploads first (Dash::Cli::App::DenyRules).
         "deny-rules-file": deny_rules_container_path,
+        # Rules the application publishes, polled by the proxy. Refused when
+        # either these or the rules above match.
+        "deny-source": proxy_config.dig("deny_source", "source"),
+        "deny-interval": seconds_duration(proxy_config.dig("deny_source", "interval")),
         "trusted-proxy": client_ip["trusted_proxies"].presence,
         "client-ip-header": client_ip["header"],
         "rate-limit": rate_limit["requests"],
