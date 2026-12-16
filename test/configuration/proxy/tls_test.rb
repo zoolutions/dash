@@ -134,7 +134,7 @@ class ConfigurationProxyTlsTest < ActiveSupport::TestCase
 
   # Go's url.Parse takes these; Ruby's URI.parse does not, so the check must not use it.
   test "on_demand_url accepts an IDN host and a non-ASCII path" do
-    [ "https://münchen.example/ask", "https://app.example.com/frågа" ].each do |url|
+    [ "https://münchen.example/ask", "https://app.example.com/fråga" ].each do |url|
       assert_equal url, proxy_options("ssl" => { "on_demand_url" => url })[:"tls-on-demand-url"]
     end
   end

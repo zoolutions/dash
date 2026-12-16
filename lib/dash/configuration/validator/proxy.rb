@@ -905,9 +905,10 @@ class Dash::Configuration::Validator::Proxy < Dash::Configuration::Validator
     # just a port gets through there, but it dials the proxy container's own
     # loopback, never the app, so it is refused here too. A regex, not
     # URI.parse: Ruby's parser refuses IDN hosts and non-ASCII paths that Go's
-    # accepts. Optional userinfo, then a host that is not empty or a bare port,
-    # then the path, query or fragment.
-    SOURCE_URL = %r{\Ahttps?://(?:[^\s/?#@]*@)?[^\s/?#:@][^\s/?#@]*(?:[/?#]\S*)?\z}i
+    # accepts. Optional userinfo; a host that is a bracketed IPv6 literal or a
+    # non-empty name; an optional numeric port, as url.Parse requires; then the
+    # path, query or fragment.
+    SOURCE_URL = %r{\Ahttps?://(?:[^\s/?#@]*@)?(?:\[[0-9a-f:.]+(?:%25[\w.~-]+)?\]|[^\s/?#:@\[\]]+)(?::\d*)?(?:[/?#]\S*)?\z}i
 
     def valid_ssl_domains_source?(source)
       source.is_a?(String) && (source.start_with?("/") || source.match?(SOURCE_URL))
