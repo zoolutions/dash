@@ -117,6 +117,16 @@ class CliProxyNetworksTest < CliTestCase
     end
   end
 
+  test "an ips entry that is not an address names its path" do
+    with_test_secrets do
+      File.write "test/fixtures/deploy_with_bad_ips.yml", File.read(FIXTURE).sub("- 192.0.2.0/24", "- not-an-ip")
+
+      error = assert_raises(Dash::ConfigurationError) { dash "proxy", "networks", "refresh", "-c", "test/fixtures/deploy_with_bad_ips.yml" }
+      assert_match "proxy/deny_networks/rules/1", error.message
+      assert_not File.exist?(LOCK)
+    end
+  end
+
   test "an unknown subcommand lists the available one" do
     assert_match "Unknown networks subcommand: list. Available: refresh", dash("proxy", "networks", "list", "-c", FIXTURE)
   end

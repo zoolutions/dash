@@ -71,11 +71,21 @@ class Views::Docs::Pages::TrafficShaping < DocsUI::Page
             - 203.0.113.0/24
           deny_user_agents:     # RE2 patterns against the full User-Agent
             - 'BadBot/.*'
+          deny_networks:        # whole networks, by ASN or CIDR, for some hosts or all
+            rules:
+              - hosts: [ shop.example.com ]
+                asns: [ 64496 ]
       YAML
       md <<~'MD'
         An address on both lists is denied, and denied clients never spend
         rate-limit budget. User-agent patterns are checked after the IP rules;
         a missing User-Agent only matches an explicit `^$` pattern.
+
+        `deny_networks` turns ASNs into prefixes with `dash proxy networks
+        refresh`, which writes `.dash/deny_networks.lock.yml` for you to
+        commit; deploys read only that file. A rule that would refuse a known
+        crawler or a `never_block` address fails the configuration. The
+        [proxy reference](/docs/proxy) has the whole workflow.
 
         Two enforcement notes, straight from the config validation:
 

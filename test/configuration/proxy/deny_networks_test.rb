@@ -126,6 +126,57 @@ class ConfigurationProxyDenyNetworksTest < ActiveSupport::TestCase
     assert_match "0.0.0.0/0", error.message
   end
 
+  # dash-proxy's MaxDenyRulesNetworks, MaxDenyRulesHosts and
+  # MaxDenyRulesDocumentSize: over any of them the deploy fails mid-boot.
+  test "more networks than dash-proxy accepts fail the load" do
+    stub_const(DenyNetworks, :MAX_NETWORKS, 3) do
+      error = assert_raises(Dash::ConfigurationError) do
+        resolve("rules" => [ { "ips" => [ "192.0.2.0/24", "198.51.100.0/24" ] }, { "ips" => [ "203.0.113.0/24", "192.0.2.0/24" ] } ])
+      end
+
+      assert_match "proxy/deny_networks: 4 networks across the rules", error.message
+      assert_match "at most 3", error.message
+    end
+  end
+
+  test "more hosts than dash-proxy accepts fail the load" do
+    stub_const(DenyNetworks, :MAX_HOSTS, 1) do
+      error = assert_raises(Dash::ConfigurationError) do
+        resolve("rules" => [ { "hosts" => [ "a.example.com" ], "ips" => [ "192.0.2.0/24" ] }, { "hosts" => [ "b.example.com" ], "ips" => [ "192.0.2.0/24" ] } ])
+      end
+
+      assert_match "2 hosts across the rules", error.message
+    end
+  end
+
+  test "a document larger than dash-proxy accepts fails the load" do
+    stub_const(DenyNetworks, :MAX_DOCUMENT_BYTES, 20) do
+      error = assert_raises(Dash::ConfigurationError) { resolve("rules" => [ { "ips" => [ "192.0.2.0/24" ] } ]) }
+
+      assert_match "bytes", error.message
+    end
+  end
+
+  test "an entry that is not an address names the rule" do
+    error = assert_raises(Dash::ConfigurationError) { resolve("rules" => [ { "ips" => [ "203.0.113.0/24" ] }, { "ips" => [ "not-an-ip" ] } ]) }
+
+    assert_match "proxy/deny_networks/rules/1", error.message
+    assert_match "not-an-ip", error.message
+  end
+
+  test "a hand-edited lock prefix that is not a network names the rule" do
+    lock = Lock.new(64496 => { "holder" => "X", "prefixes" => [ "garbage" ] })
+    error = assert_raises(Dash::ConfigurationError) { DenyNetworks.new({ "rules" => [ { "asns" => [ 64496 ] } ] }, lock: lock).rules }
+
+    assert_match "proxy/deny_networks/rules/0", error.message
+  end
+
+  test "a never_block entry that is not an address names never_block" do
+    error = assert_raises(Dash::ConfigurationError) { resolve("never_block" => [ "not-an-ip" ], "rules" => [ { "ips" => [ "203.0.113.0/24" ] } ]) }
+
+    assert_match "proxy/deny_networks/never_block", error.message
+  end
+
   test "the context names the block" do
     error = assert_raises(Dash::ConfigurationError) do
       DenyNetworks.new({ "rules" => [ { "asns" => [ 64500 ] } ] }, lock: @lock, context: "servers/web/proxy/deny_networks").rules
@@ -135,6 +186,16 @@ class ConfigurationProxyDenyNetworksTest < ActiveSupport::TestCase
   end
 
   private
+    def stub_const(owner, name, value)
+      original = owner.const_get(name)
+      owner.send(:remove_const, name)
+      owner.const_set(name, value)
+      yield
+    ensure
+      owner.send(:remove_const, name)
+      owner.const_set(name, original)
+    end
+
     def resolve(config)
       DenyNetworks.new(config, lock: @lock).rules
     end

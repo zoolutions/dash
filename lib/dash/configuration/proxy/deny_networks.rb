@@ -20,6 +20,15 @@ class Dash::Configuration::Proxy::DenyNetworks
     [ "57.141.0.1", "Meta's crawler" ]
   ].freeze
 
+  CRAWLER_RANGES = CRAWLERS.map { |address, crawler| [ address, crawler, IPAddr.new(address) ] }.freeze
+
+  # dash-proxy's MaxDenyRulesNetworks, MaxDenyRulesHosts and
+  # MaxDenyRulesDocumentSize, summed across the rules of one document. Checked
+  # here so a list that outgrew them fails `dash config`, not a deploy mid-boot.
+  MAX_NETWORKS = 100_000
+  MAX_HOSTS = 100_000
+  MAX_DOCUMENT_BYTES = 10 << 20
+
   attr_reader :config, :lock, :context
 
   def initialize(config, lock:, context: "proxy/deny_networks")
@@ -37,7 +46,7 @@ class Dash::Configuration::Proxy::DenyNetworks
   # names none, so it covers every host the service serves. Raises when an ASN
   # is not in the lock or a rule would refuse a crawler or a never_block address.
   def rules
-    @rules ||= rule_configs.each_with_index.map { |rule, index| resolve(rule, index) }
+    @rules ||= rule_configs.each_with_index.map { |rule, index| resolve(rule, index) }.tap { |rules| check_limits!(rules) }
   end
 
   def any?
@@ -60,17 +69,51 @@ class Dash::Configuration::Proxy::DenyNetworks
     end
 
     def resolve(rule, index)
-      networks = Cidrs.collapse(Array(rule["asns"]).flat_map { |asn| locked_prefixes(asn) } + Array(rule["ips"]))
+      networks = collapse(Array(rule["asns"]).flat_map { |asn| locked_prefixes(asn) } + Array(rule["ips"]), index)
 
       networks.each do |network|
-        if IPAddr.new(network).prefix.zero?
+        range = IPAddr.new(network)
+
+        if range.prefix.zero?
           raise Dash::ConfigurationError, "#{context}/rules/#{index}: its networks collapse to #{network}, which refuses every address"
         end
 
-        guard! network, index, crawler_guard: rule["crawler_guard"] != false
+        guard! range, network, index, crawler_guard: rule["crawler_guard"] != false
       end
 
       { "hosts" => rule["hosts"], "networks" => networks }.compact
+    end
+
+    # IPAddr's message does not always name the entry, so find it.
+    def collapse(entries, index)
+      Cidrs.collapse(entries)
+    rescue IPAddr::Error
+      invalid = entries.find { |entry| !network?(entry) }
+      raise Dash::ConfigurationError, "#{context}/rules/#{index}: '#{invalid}' is not an address or a network"
+    end
+
+    def network?(entry)
+      IPAddr.new(entry.to_s)
+      true
+    rescue IPAddr::Error
+      false
+    end
+
+    def check_limits!(rules)
+      networks = rules.sum { |rule| rule["networks"].size }
+      hosts = rules.sum { |rule| Array(rule["hosts"]).size }
+
+      limit! "#{networks} networks", MAX_NETWORKS if networks > MAX_NETWORKS
+      limit! "#{hosts} hosts", MAX_HOSTS if hosts > MAX_HOSTS
+
+      if (bytes = JSON.generate("rules" => rules).bytesize) > MAX_DOCUMENT_BYTES
+        raise Dash::ConfigurationError, "#{context}: the rules document is #{bytes} bytes - dash-proxy accepts at most #{MAX_DOCUMENT_BYTES}"
+      end
+    end
+
+    def limit!(count, maximum)
+      raise Dash::ConfigurationError, "#{context}: #{count} across the rules - dash-proxy accepts at most #{maximum} in one document. " \
+        "Merge rules that share their ASNs and leave out hosts where a rule can cover every host"
     end
 
     def locked_prefixes(asn)
@@ -78,22 +121,29 @@ class Dash::Configuration::Proxy::DenyNetworks
         raise Dash::ConfigurationError, "#{context}: AS#{asn} is not in #{Lock.path} - run `dash proxy networks refresh` to fetch its prefixes"
     end
 
-    def guard!(network, index, crawler_guard:)
-      range = IPAddr.new(network)
-
-      Array(config["never_block"]).each do |entry|
-        if overlap?(range, IPAddr.new(entry.to_s))
+    def guard!(range, network, index, crawler_guard:)
+      never_block.each do |entry, protected_range|
+        if overlap?(range, protected_range)
           raise Dash::ConfigurationError, "#{context}/rules/#{index}: #{network} covers #{entry}, which never_block protects"
         end
       end
 
       return unless crawler_guard
 
-      CRAWLERS.each do |address, crawler|
-        if range.include?(IPAddr.new(address))
+      CRAWLER_RANGES.each do |address, crawler, crawler_range|
+        if range.include?(crawler_range)
           raise Dash::ConfigurationError, "#{context}/rules/#{index}: #{network} contains #{address}, a #{crawler} address - " \
             "remove it, or set crawler_guard: false on this rule to refuse it anyway"
         end
+      end
+    end
+
+    # Parsed once: the guard runs for every network of every rule.
+    def never_block
+      @never_block ||= Array(config["never_block"]).map do |entry|
+        raise Dash::ConfigurationError, "#{context}/never_block: '#{entry}' is not an address or a network" unless network?(entry)
+
+        [ entry, IPAddr.new(entry.to_s) ]
       end
     end
 

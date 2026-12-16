@@ -53,6 +53,7 @@ class Views::Docs::Pages::Commands < DocsUI::Page
     [ "loadbalancer <info|start|stop|logs|deploy>", "Manage the load balancer" ],
     [ "cache <stats|purge>", "Manage the response cache" ],
     [ "domains <refresh|list|stats>", "Manage dynamic TLS domains" ],
+    [ "networks refresh", "Fetch the prefixes of the ASNs proxy/deny_networks names into .dash/deny_networks.lock.yml" ],
     [ "export_certs LOCAL_PATH", "Export the TLS certificate store to a local archive (contains private keys)" ],
     [ "import_certs", "Import certificates from a Traefik acme.json or an exported archive" ],
     [ "remove", "Remove proxy container and image from servers" ]

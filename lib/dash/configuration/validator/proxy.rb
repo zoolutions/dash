@@ -581,10 +581,11 @@ class Dash::Configuration::Validator::Proxy < Dash::Configuration::Validator
     DENY_RULE_KEYS = %w[ hosts asns ips crawler_guard ].freeze
     MAX_ASN = 4_294_967_295
 
-    # A label of a host name dash-proxy accepts in a deny rule (validDynamicDomain),
-    # lowercase because the gem writes the document the proxy compares against.
+    # dash-proxy's validDynamicDomain: lowercase LDH labels of up to 63
+    # characters, at least two of them, at most 253 characters in all, and a
+    # last label with a letter in it.
     HOST_LABEL = /[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?/
-    DENY_RULE_HOST = /\A#{HOST_LABEL}(?:\.#{HOST_LABEL})+\z/
+    DENY_RULE_HOST = /\A(?=.{1,253}\z)(?:#{HOST_LABEL}\.)+(?![0-9]+\z)#{HOST_LABEL}\z/
 
     def validate_deny_networks_shape!(deny_networks)
       validate_type! deny_networks, Hash
