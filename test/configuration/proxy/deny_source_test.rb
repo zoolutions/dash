@@ -133,7 +133,7 @@ class ConfigurationProxyDenySourceTest < ActiveSupport::TestCase
   end
 
   test "deny_source accepts an IPv6 literal, a port and userinfo" do
-    [ "http://[::1]:8080/deny", "http://[2001:db8::1]/deny", "http://app.internal:3000/deny", "https://user:pass@app.example.com/deny" ].each do |source|
+    [ "http://[::1]:8080/deny", "http://[2001:db8::1]/deny", "http://app.internal:3000/deny", "https://user:pass@app.example.com/deny", "https://user:p@ss@app.example.com/deny" ].each do |source|
       assert_equal source, deploy_options("deny_source" => { "source" => source })[:"deny-source"]
     end
   end
