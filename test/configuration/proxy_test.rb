@@ -434,7 +434,7 @@ class ConfigurationProxyTest < ActiveSupport::TestCase
   end
 
   test "ssl_domains source must be a path or http url" do
-    [ "example.com/domains", "ftp://example.com/domains", "domains" ].each do |source|
+    [ "example.com/domains", "ftp://example.com/domains", "domains", "http://:8080/domains", "https:///domains" ].each do |source|
       @deploy[:proxy] = { "ssl" => true, "host" => "example.com", "ssl_domains" => { "source" => source } }
       assert_raises(Dash::ConfigurationError, "expected #{source.inspect} to be rejected") { config.proxy }
     end

@@ -104,7 +104,7 @@ class ConfigurationProxyDenySourceTest < ActiveSupport::TestCase
   end
 
   test "deny_source source must be a path or http url" do
-    [ "example.com/deny", "ftp://example.com/deny", "deny" ].each do |source|
+    [ "example.com/deny", "ftp://example.com/deny", "deny", "http://:8080/deny", "https:///deny" ].each do |source|
       error = assert_raises(Dash::ConfigurationError, "expected #{source.inspect} to be rejected") do
         configuration "deny_source" => { "source" => source }
       end

@@ -899,8 +899,16 @@ class Dash::Configuration::Validator::Proxy < Dash::Configuration::Validator
       end
     end
 
+    # A URL needs a host: dash-proxy refuses one without (url.Parse →
+    # Hostname() == ""), and only after the SSH round trip.
     def valid_ssl_domains_source?(source)
-      source.is_a?(String) && (source.start_with?("/") || source.match?(%r{\Ahttps?://\S+\z}i))
+      return false unless source.is_a?(String)
+      return true if source.start_with?("/")
+
+      uri = URI.parse(source)
+      %w[ http https ].include?(uri.scheme&.downcase) && uri.host.present?
+    rescue URI::InvalidURIError
+      false
     end
 
     def ensure_valid_bind_ips(bind_ips)

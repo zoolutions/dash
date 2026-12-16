@@ -58,7 +58,7 @@ class ConfigurationProxyRedirectsSourceTest < ActiveSupport::TestCase
   end
 
   test "redirects_source source must be a path or http url" do
-    [ "example.com/redirects", "ftp://example.com/redirects", "redirects" ].each do |source|
+    [ "example.com/redirects", "ftp://example.com/redirects", "redirects", "http://:8080/redirects", "https:///redirects" ].each do |source|
       assert_raises(Dash::ConfigurationError, "expected #{source.inspect} to be rejected") do
         configuration "redirects_source" => { "source" => source }
       end

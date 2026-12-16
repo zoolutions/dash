@@ -75,6 +75,8 @@ class Views::Docs::Pages::TrafficShaping < DocsUI::Page
             rules:
               - hosts: [ shop.example.com ]
                 asns: [ 64496 ]
+          deny_source:          # rules the app publishes, polled by the proxy
+            source: /internal/proxy/deny
       YAML
       md <<~'MD'
         An address on both lists is denied, and denied clients never spend
@@ -87,6 +89,11 @@ class Views::Docs::Pages::TrafficShaping < DocsUI::Page
         crawler fails the configuration unless it sets `crawler_guard: false`;
         one that would refuse a `never_block` address always does. The
         [proxy reference](/docs/proxy) has the whole workflow.
+
+        `deny_source` lets the application own a list in the same format: the
+        proxy polls it, refuses a client that matches it or any rule above,
+        and keeps the last good list when a poll fails. The crawler guard does
+        not check it.
 
         Two enforcement notes, straight from the config validation:
 
