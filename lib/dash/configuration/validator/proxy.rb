@@ -902,8 +902,8 @@ class Dash::Configuration::Validator::Proxy < Dash::Configuration::Validator
 
     # A URL needs a host. dash-proxy refuses a redirects or deny source without
     # one only after the SSH round trip; a domains source or on-demand URL with
-    # just a port gets through there, but can only reach the proxy container's
-    # own loopback, so every poll or check fails. A regex, not
+    # just a port gets through there, but it dials the proxy container's own
+    # loopback, never the app, so it is refused here too. A regex, not
     # URI.parse: Ruby's parser refuses IDN hosts and non-ASCII paths that Go's
     # accepts. Optional userinfo, then a host that is not empty or a bare port,
     # then the path, query or fragment.
