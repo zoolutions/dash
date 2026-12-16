@@ -31,12 +31,22 @@ class Dash::Configuration::Proxy::DenyNetworks::Lock
     end
 
     private
+      # Refresh writes only non-empty lists of plain networks, so anything else
+      # was edited by hand: an empty list fails dash-proxy's deploy mid-boot, and a
+      # mapped or zoned prefix slips past the crawler guard.
       def checked_entry(asn, entry)
-        unless asn.is_a?(Integer) && entry.is_a?(Hash) && entry["prefixes"].is_a?(Array) && entry["prefixes"].all?(String)
-          invalid! "the entry for AS#{asn} needs a list of prefixes"
+        unless asn.is_a?(Integer) && entry.is_a?(Hash) && entry["prefixes"].is_a?(Array) && entry["prefixes"].any? &&
+            entry["prefixes"].all? { |prefix| plain_network?(prefix) }
+          invalid! "the entry for AS#{asn} needs a non-empty list of networks"
         end
 
         entry
+      end
+
+      def plain_network?(prefix)
+        prefix.is_a?(String) && !prefix.include?("%") && !IPAddr.new(prefix).ipv4_mapped?
+      rescue IPAddr::Error
+        false
       end
 
       def invalid!(reason)

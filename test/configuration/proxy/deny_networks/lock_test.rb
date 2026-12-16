@@ -94,6 +94,20 @@ class ConfigurationProxyDenyNetworksLockTest < ActiveSupport::TestCase
     end
   end
 
+  # Refresh never writes these, so the lock was edited by hand: an empty list
+  # would reach dash-proxy as "networks cannot be empty" mid-boot, and a mapped
+  # or zoned prefix would slip past the crawler guard.
+  test "an entry whose prefixes are empty, not networks, IPv4-mapped or zoned names the ASN" do
+    [ "[]", "[ not-a-prefix ]", "[ \"::ffff:66.249.66.0/120\" ]", "[ \"fe80::1%eth0\" ]" ].each do |prefixes|
+      with_test_secrets("deny_networks.lock.yml": "asns:\n  64496:\n    holder: X\n    prefixes: #{prefixes}\n") do
+        error = assert_raises(Dash::ConfigurationError, prefixes) { Lock.load }
+
+        assert_match "AS64496", error.message
+        assert_match "dash proxy networks refresh", error.message
+      end
+    end
+  end
+
   test "an entry without a prefix list names the ASN" do
     with_test_secrets("deny_networks.lock.yml": "asns:\n  64496:\n    holder: X\n") do
       error = assert_raises(Dash::ConfigurationError) { Lock.load }

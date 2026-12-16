@@ -585,7 +585,7 @@ class Dash::Configuration::Validator::Proxy < Dash::Configuration::Validator
     # characters, at least two of them, at most 253 characters in all, and a
     # last label with a letter in it.
     HOST_LABEL = /[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?/
-    DENY_RULE_HOST = /\A(?=.{1,253}\z)(?:#{HOST_LABEL}\.)+(?![0-9]+\z)#{HOST_LABEL}\z/
+    DENY_RULE_HOST = /\A(?=.{1,253}\z)(?:#{HOST_LABEL}\.)+(?=[0-9-]*[a-z])#{HOST_LABEL}\z/
 
     def validate_deny_networks_shape!(deny_networks)
       validate_type! deny_networks, Hash

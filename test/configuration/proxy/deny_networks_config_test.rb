@@ -77,7 +77,7 @@ class ConfigurationProxyDenyNetworksConfigTest < ActiveSupport::TestCase
 
   test "a rule host is a plain lowercase name of two or more labels" do
     [ "*.example.com", "shop.example.com:443", "Shop.example.com", "localhost", "shop..example.com", "-shop.example.com", "shop_1.example.com",
-      "shop.123", "#{"a" * 63}.#{"b" * 63}.#{"c" * 63}.#{"d" * 63}.com" ].each do |host|
+      "shop.123", "shop.1-2", "#{"a" * 63}.#{"b" * 63}.#{"c" * 63}.#{"d" * 63}.com" ].each do |host|
       assert_config_error "proxy/deny_networks/rules/0/hosts",
         "deny_networks" => { "rules" => [ { "hosts" => [ host ], "ips" => [ "203.0.113.0/24" ] } ] }
     end
