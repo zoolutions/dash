@@ -71,6 +71,7 @@ class Dash::Cli::App < Dash::Cli::Base
           end
 
           cli.run_hook "pre-proxy-deploy", hosts: host.to_s, role: role.name
+          Dash::Cli::App::DenyRules.new(host, role.proxy, self).run
           execute *app.deploy(targets: endpoints)
           cli.run_hook "post-proxy-deploy", hosts: host.to_s, role: role.name
         end

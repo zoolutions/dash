@@ -163,6 +163,7 @@ class Dash::Cli::Proxy::Reboot
         next if endpoints.empty?
 
         info "Re-registering #{role.container_prefix} with dash-proxy on #{host}..."
+        Dash::Cli::App::DenyRules.new(host, role.proxy, sshkit).run
         execute *DASH.app(role: role, host: host).deploy(targets: endpoints)
         registered_services << role.container_prefix
       end

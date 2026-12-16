@@ -100,6 +100,10 @@ class Dash::Configuration::Loadbalancer < Dash::Configuration::Proxy
   end
 
   private
+    def deny_rules_name
+      "loadbalancer"
+    end
+
     # The edge half of the layering contract (see
     # Dash::Configuration::Proxy::DEPLOY_OPTION_DISPOSITIONS): the load
     # balancer applies the edge and shared concerns, and leaves the per-app

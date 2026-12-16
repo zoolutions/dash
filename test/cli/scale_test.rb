@@ -46,6 +46,26 @@ class CliScaleTest < CliTestCase
     end
   end
 
+  test "set uploads the deny rules before adding a web replica to the pool" do
+    stub_deny_networks
+    stub_running "1.1.1.1" => [ "app-web-123" ]
+
+    run_command("set", "web", "2", config: :with_replicas_range).tap do |output|
+      assert_deny_rules_uploaded_before output, 'dash-proxy deploy app-web --target="123:80,123:80"', name: "web", host: "1.1.1.1"
+    end
+  end
+
+  test "set uploads the deny rules before taking a web replica out of the pool" do
+    stub_deny_networks
+    stub_running "1.1.1.1" => [ "app-web-123", "app-web.2-456", "app-web.3-123" ]
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
+      .with { |*args| args.join(" ").include?("'name=^app-web-123$'") }.returns("aaaaaaaaaaaa")
+
+    run_command("set", "web", "1", config: :with_replicas_range).tap do |output|
+      assert_deny_rules_uploaded_before output, 'dash-proxy deploy app-web --target="aaaaaaaaaaaa:80"', name: "web", host: "1.1.1.1"
+    end
+  end
+
   test "set removes the highest slot from the fullest host" do
     stub_running "1.1.1.2" => [ "app-payments-123", "app-payments.2-123" ], "1.1.1.3" => [ "app-payments-123", "app-payments.2-123", "app-payments.3-123" ]
 

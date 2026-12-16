@@ -78,6 +78,7 @@ class Dash::Configuration::Proxy
     "allow-ip": :edge,
     "deny-ip": :edge,
     "deny-user-agent": :edge,
+    "deny-rules-file": :edge,
     "trusted-proxy": :edge,
     "client-ip-header": :edge,
     "rate-limit": :edge,
@@ -338,6 +339,44 @@ class Dash::Configuration::Proxy
     proxy_config["path_prefixes"] || proxy_config["path_prefix"]&.split(",") || []
   end
 
+  # proxy/deny_networks resolved against .dash/deny_networks.lock.yml, or nil
+  # when the block is not set. Resolving raises on an ASN missing from the lock
+  # or a rule the crawler guard refuses, so it runs when the configuration loads.
+  def deny_networks
+    return @deny_networks if defined?(@deny_networks)
+
+    @deny_networks = if proxy_config["deny_networks"].present?
+      Dash::Configuration::Proxy::DenyNetworks.new proxy_config["deny_networks"],
+        lock: Dash::Configuration::Proxy::DenyNetworks::Lock.method(:load),
+        context: [ ("servers/#{role_name}" if role_name), "proxy/deny_networks" ].compact.join("/")
+    end
+  end
+
+  # The rules document lives in the app's directory under apps-config, which
+  # the per-host proxies and the load balancer container both mount. One
+  # directory per registration, and the file named by the document's digest:
+  # a deploy that skipped the upload names a file that is not there and fails,
+  # where a fixed name would quietly re-apply an earlier deploy's rules.
+  def deny_rules_host_directory
+    File.join config.proxy_boot.app_directory, "deny_rules", deny_rules_name
+  end
+
+  def deny_rules_host_path
+    File.join deny_rules_host_directory, deny_rules_filename if deny_rules?
+  end
+
+  def deny_rules_container_path
+    File.join config.proxy_boot.app_container_directory, "deny_rules", deny_rules_name, deny_rules_filename if deny_rules?
+  end
+
+  def deny_rules_filename
+    "#{deny_networks.digest}.json" if deny_rules?
+  end
+
+  def deny_rules?
+    deny_networks.present? && deny_networks.any?
+  end
+
   # Nil when unset: the default lives in dash-proxy, not here.
   def healthcheck_path
     proxy_config.dig("healthcheck", "path")
@@ -450,6 +489,12 @@ class Dash::Configuration::Proxy
     # this to keep the edge and shed the per-app concerns.
     def retained_dispositions
       load_balancing? ? %i[ per_app both ] : %i[ edge per_app both ]
+    end
+
+    # The registration the rules belong to: the role's service on a per-host
+    # proxy. Dash::Configuration::Loadbalancer names its own.
+    def deny_rules_name
+      role_name || "proxy"
     end
 
     # A baseline host: the load balancer must not move with the pool.
@@ -591,6 +636,9 @@ class Dash::Configuration::Proxy
         # lists is denied. UA patterns run after the IP rules.
         "deny-ip": proxy_config["deny_ips"].presence,
         "deny-user-agent": proxy_config["deny_user_agents"].presence,
+        # Host-scoped network rules, read by dash-proxy's CLI from a file the
+        # deploy uploads first (Dash::Cli::App::DenyRules).
+        "deny-rules-file": deny_rules_container_path,
         "trusted-proxy": client_ip["trusted_proxies"].presence,
         "client-ip-header": client_ip["header"],
         "rate-limit": rate_limit["requests"],

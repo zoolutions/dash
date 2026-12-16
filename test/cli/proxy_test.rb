@@ -413,6 +413,21 @@ class CliProxyTest < CliTestCase
     assert_match "missing services after reboot: app-web", error.message
   end
 
+  test "reboot re-uploads the deny rules before re-registering a role" do
+    Object.any_instance.stubs(:sleep)
+    stub_deny_networks
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info).returns("")
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
+      .with(:docker, :exec, "dash-proxy", "dash-proxy", :list, "--json")
+      .returns({ services: { "app-web" => { "target" => "abc:80" } } }.to_json)
+    Dash::Cli::App::RunningTargets.any_instance.stubs(:container_ids).returns([ "abc" ])
+
+    run_command("reboot", "-y").tap do |output|
+      assert_match "Re-registering app-web with dash-proxy on 1.1.1.1", output
+      assert_deny_rules_uploaded_before output, "docker exec dash-proxy dash-proxy deploy app-web", name: "web", host: "1.1.1.1"
+    end
+  end
+
   # The generic capture stub returns "", which JSON.parse rejects - so this
   # reboot only completes if verify_services really consulted the --json
   # listing and found the service there.
@@ -1334,6 +1349,15 @@ class CliProxyTest < CliTestCase
     end
   end
 
+  test "loadbalancer deploy uploads the deny rules before deploying" do
+    Dash::Configuration::Proxy.any_instance.unstub(:load_balancing?)
+    stub_deny_networks
+
+    run_command("loadbalancer", "deploy", fixture: :with_loadbalancer).tap do |output|
+      assert_deny_rules_uploaded_before output, "docker exec load-balancer dash-proxy deploy app", name: "loadbalancer", host: "lb.example.com"
+    end
+  end
+
   test "loadbalancer info when not configured" do
     run_command("loadbalancer", "info").tap do |output|
       assert_match "Load balancing is not configured", output
@@ -1515,6 +1539,19 @@ class CliProxyTest < CliTestCase
     run_command("reboot", "-y", fixture: :with_loadbalancer).tap do |output|
       assert_match "Re-registering app with the load balancer on lb.example.com", output
       assert_match "docker exec load-balancer dash-proxy deploy app --target=\"1.1.1.1:80,1.1.1.2:80\"", output
+    end
+  end
+
+  test "reboot re-uploads the deny rules before re-registering with the load balancer" do
+    Dash::Configuration::Proxy.any_instance.unstub(:load_balancing?)
+    stub_deny_networks
+    stub_loadbalancer_registry(service_owner: loadbalancer_owner_token(:with_loadbalancer))
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
+      .with(:docker, :exec, "load-balancer", "dash-proxy", :list, "--json")
+      .returns({ services: { "app" => { "target" => "1.1.1.1:80" } } }.to_json)
+
+    run_command("reboot", "-y", fixture: :with_loadbalancer).tap do |output|
+      assert_deny_rules_uploaded_before output, "docker exec load-balancer dash-proxy deploy app", name: "loadbalancer", host: "lb.example.com"
     end
   end
 

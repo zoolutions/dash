@@ -631,6 +631,39 @@ class CliAppTest < CliTestCase
     end
   end
 
+  # proxy/deny_networks: the document --deny-rules-file names is uploaded on the
+  # host immediately before the deploy that names it.
+  test "boot uploads the deny rules before the proxy deploy that names them" do
+    stub_deny_networks
+    stub_running
+
+    run_command("boot", config: :with_proxy).tap do |output|
+      assert_deny_rules_uploaded_before output, "dash-proxy deploy app-web", name: "web", host: "1.1.1.1"
+    end
+  end
+
+  # Behind a load balancer the flag is an edge option: the per-host proxies shed
+  # it, so the app hosts have nothing to upload.
+  test "boot behind a load balancer uploads no deny rules on the app hosts" do
+    stub_deny_networks
+    Dash::Configuration::Proxy.any_instance.stubs(:load_balancing?).returns(true)
+    stub_running
+
+    run_command("boot", config: :with_proxy).tap do |output|
+      assert_no_match(/deny_rules/, output)
+      assert_match "dash-proxy deploy app-web", output
+    end
+  end
+
+  test "start uploads the deny rules before the proxy deploy" do
+    stub_deny_networks
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info).returns("999") # old version
+
+    run_command("start").tap do |output|
+      assert_deny_rules_uploaded_before output, "dash-proxy deploy app-web", name: "web", host: "1.1.1.1"
+    end
+  end
+
   test "start" do
     SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info).returns("999") # old version
 

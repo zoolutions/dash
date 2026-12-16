@@ -82,7 +82,22 @@ class ProxyTest < IntegrationTest
     assert_equal rebooted_container_id, proxy_container_id
   end
 
+  # A rule scoped to one of the two hosts: the same client is refused on that
+  # host and served on the other, through the uploaded --deny-rules-file.
+  test "deny_networks refuses a network on the hosts a rule names" do
+    @app = "app"
+
+    kamal :deploy, "-c", "config/deploy_with_deny_networks.yml"
+
+    assert_equal "403", response_for_host("blocked.example.com").code
+    assert_equal "200", response_for_host("open.example.com").code
+  end
+
   private
+    def response_for_host(host)
+      Net::HTTP.start("localhost", @http_port) { |http| http.get("/version", "Host" => host) }
+    end
+
     def proxy_container_id
       docker_compose("exec vm1 docker ps --filter 'name=^dash-proxy$' --quiet", capture: true).strip
     end

@@ -543,6 +543,31 @@ class Dash::Cli::Proxy < Dash::Cli::Base
     end
   end
 
+  desc "networks SUBCOMMAND", "Fetch the prefixes of the ASNs proxy/deny_networks names into the lock file (refresh)"
+  long_desc <<~DESC
+    `refresh` asks RIPEstat for the announced prefixes and the holder of every
+    ASN that proxy/deny_networks names, and writes them to
+    .dash/deny_networks.lock.yml. Commit that file: deploys read only the lock,
+    so a deploy never depends on RIPEstat and a prefix change is a diff to review.
+
+    Nothing is written when a lookup fails, an ASN announces no prefix, or a rule
+    would then refuse a known crawler or a never_block address. No SSH.
+  DESC
+  def networks(subcommand)
+    case subcommand
+    when "refresh"
+      # The parent's -c/-d when run as `dash proxy networks refresh`.
+      cli_options = options_with_subcommand_class_options
+
+      Dash::Cli::Proxy::NetworksRefresh.new(
+        config_file: Pathname.new(File.expand_path(cli_options[:config_file])),
+        destination: cli_options[:destination]
+      ).run
+    else
+      puts "Unknown networks subcommand: #{subcommand}. Available: refresh"
+    end
+  end
+
   desc "export_certs LOCAL_PATH", "Export the TLS certificate store to a local archive (contains private keys)"
   def export_certs(local_path)
     load_balancing = DASH.config.proxy.load_balancing?

@@ -27,6 +27,33 @@ class CliTestCase < ActiveSupport::TestCase
   end
 
   private
+    # proxy/deny_networks with one rule, on every proxy configuration (the load
+    # balancer's included), without a lock file in the working directory.
+    def stub_deny_networks
+      deny_networks = Dash::Configuration::Proxy::DenyNetworks.new(
+        { "rules" => [ { "ips" => [ "203.0.113.0/24" ] } ] },
+        lock: Dash::Configuration::Proxy::DenyNetworks::Lock.new)
+      Dash::Configuration::Proxy.any_instance.stubs(:deny_networks).returns(deny_networks)
+
+      @deny_rules_digest = deny_networks.digest
+    end
+
+    # On `host`, the upload of `name`'s rules document comes before the deploy
+    # that names it, and that deploy names exactly the uploaded file.
+    def assert_deny_rules_uploaded_before(output, deploy, name:, host:)
+      digest = @deny_rules_digest
+      directory = ".dash/proxy/apps-config/app/deny_rules/#{name}"
+      lines = output.lines
+      upload = lines.index { |line| line.include?("Uploading \"{\\\"rules\\\":[{\\\"networks\\\":[\\\"203.0.113.0/24\\\"]}]}\" to #{directory}/#{digest}.json on #{host}") }
+      assert upload, output
+
+      deploying = lines[upload..].find { |line| line.include?(deploy) && line.include?(" on #{host}") }
+      assert deploying, output
+      assert_includes deploying, "--deny-rules-file=\"/home/dash-proxy/.apps-config/app/deny_rules/#{name}/#{digest}.json\""
+      assert_match "mkdir -p #{directory} on #{host}", output
+      assert_match "find #{directory} -maxdepth 1 -type f -name '*.json' ! -name #{digest}.json -delete on #{host}", output
+    end
+
     # Every command the Printer backend was handed during the block, in order. Only what a
     # caller `execute`s arrives here - a capture whose `capture_with_info` is stubbed is
     # intercepted above this layer and never shows up, so a round-trip count that has to

@@ -103,6 +103,8 @@ class Dash::Configuration
     ensure_role_boot_can_pace_its_hosts
     ensure_boot_wait_paces_something
     ensure_rate_limit_can_identify_clients
+    ensure_deny_networks_resolve
+    ensure_deny_rule_hosts_are_served
     ensure_intercepted_errors_have_pages
     ensure_sleep_has_a_docker_socket
     ensure_proxy_protocol_names_its_peers
@@ -703,6 +705,7 @@ class Dash::Configuration
         features = []
         features << "rate_limit" if proxy_config.dig("rate_limit", "requests").present?
         features << "deny_ips" if proxy_config["deny_ips"].present?
+        features << "deny_networks" if proxy_config.dig("deny_networks", "rules").present?
 
         [ role.name, features ] if features.any?
       end
@@ -718,6 +721,50 @@ class Dash::Configuration
       end
 
       true
+    end
+
+    # proxy/deny_networks is resolved here, at load, for the root block (which
+    # the load balancer deploys) and every proxied role: an ASN missing from the
+    # lock or a rule the crawler guard refuses fails every command before a build.
+    def ensure_deny_networks_resolve
+      deny_rule_proxies.each { |proxy| proxy.deny_networks&.rules }
+
+      # Behind a load balancer the edge options come from the root block alone,
+      # so a role's own rules would be dropped without a word.
+      if load_balancing? && (role = roles.find { |role| role.running_proxy? && role.specialized_proxy.proxy_config.key?("deny_networks") })
+        raise Dash::ConfigurationError, "servers/#{role.name}/proxy/deny_networks has no effect with a load balancer, " \
+          "which applies the root proxy block's deny_networks to every host - move the rules there"
+      end
+
+      true
+    end
+
+    # A rule for a host the app does not serve protects nothing, and is most
+    # likely a typo. Checkable only when every served name is written down: a
+    # catch-all role (no hosts), a wildcard, a domain source or on-demand TLS
+    # serves names deploy.yml never lists.
+    def ensure_deny_rule_hosts_are_served
+      proxies = deny_rule_proxies
+      role_proxies = proxies.drop(1)
+      served = proxies.flat_map(&:hosts)
+
+      return true if role_proxies.any? { |proxy| proxy.hosts.empty? }
+      return true if proxies.any? { |proxy| proxy.hosts.any? { |host| host.include?("*") } || proxy.on_demand_url.present? || proxy.proxy_config.dig("ssl_domains", "source").present? }
+
+      proxies.each do |proxy|
+        Array(proxy.proxy_config.dig("deny_networks", "rules")).each_with_index do |rule, index|
+          if (unserved = Array(rule["hosts"]) - served).any?
+            raise Dash::ConfigurationError, "#{proxy.deny_networks.context}/rules/#{index}/hosts: '#{unserved.first}' is not in hosts - " \
+              "a rule for a host this app does not serve protects nothing"
+          end
+        end
+      end
+
+      true
+    end
+
+    def deny_rule_proxies
+      [ proxy, *roles.select(&:running_proxy?).map(&:proxy) ]
     end
 
     # `parallel_roles: false` iterates host-first, running each host's roles one after

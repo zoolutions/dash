@@ -63,6 +63,7 @@ class Dash::Cli::Scale::ReplicaJoin
         raise Dash::Cli::BootError, "Found #{targets.size} of the #{pool.size} replicas of #{role} on #{host} to pool, not changing the proxy"
       end
 
+      Dash::Cli::App::DenyRules.new(host, role.proxy, sshkit).run
       execute *app.deploy(targets: targets.map { |id| id[0, SHORT_CONTAINER_ID_LENGTH] })
     end
 
