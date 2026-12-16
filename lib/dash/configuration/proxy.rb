@@ -347,7 +347,7 @@ class Dash::Configuration::Proxy
 
     @deny_networks = if proxy_config["deny_networks"].present?
       Dash::Configuration::Proxy::DenyNetworks.new proxy_config["deny_networks"],
-        lock: Dash::Configuration::Proxy::DenyNetworks::Lock.load,
+        lock: Dash::Configuration::Proxy::DenyNetworks::Lock.method(:load),
         context: [ ("servers/#{role_name}" if role_name), "proxy/deny_networks" ].compact.join("/")
     end
   end

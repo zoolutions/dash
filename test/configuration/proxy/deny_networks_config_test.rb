@@ -200,6 +200,14 @@ class ConfigurationProxyDenyNetworksConfigTest < ActiveSupport::TestCase
     assert_loads "deny_networks" => { "rules" => [ { "ips" => [ "66.249.66.0/24" ], "crawler_guard" => false } ] }
   end
 
+  # Only ASNs need the lock, so a broken lock cannot stop an ips-only config,
+  # whose refresh would find nothing to rewrite.
+  test "rules without ASNs never read the lock" do
+    with_test_secrets("deny_networks.lock.yml": "<<<<<<< HEAD\n") do
+      assert configuration("deny_networks" => { "rules" => [ { "ips" => [ "203.0.113.0/24" ] } ] })
+    end
+  end
+
   # --- The flag ----------------------------------------------------------------
 
   test "no rules, no flag" do

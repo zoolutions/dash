@@ -108,6 +108,14 @@ class ConfigurationProxyDenyNetworksLockTest < ActiveSupport::TestCase
     end
   end
 
+  test "a quoted ASN key says the key must be a number" do
+    with_test_secrets("deny_networks.lock.yml": "asns:\n  '64496':\n    holder: X\n    prefixes: [ 192.0.2.0/24 ]\n") do
+      error = assert_raises(Dash::ConfigurationError) { Lock.load }
+
+      assert_match "'64496' is not an AS number", error.message
+    end
+  end
+
   test "an entry without a prefix list names the ASN" do
     with_test_secrets("deny_networks.lock.yml": "asns:\n  64496:\n    holder: X\n") do
       error = assert_raises(Dash::ConfigurationError) { Lock.load }

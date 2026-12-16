@@ -36,6 +36,16 @@ class RipestatTest < ActiveSupport::TestCase
     assert_match "AS64500 announces no prefixes", error.message
   end
 
+  # The lock refuses these, so writing one would break every later load.
+  test "an IPv4-mapped or zoned prefix is an error" do
+    [ "::ffff:192.0.2.0/120", "fe80::/64%eth0" ].each do |prefix|
+      stub_ok "announced-prefixes", 64496, { prefixes: [ { prefix: prefix } ] }
+      stub_ok "as-overview", 64496, { holder: "EXAMPLE-NET" }
+
+      assert_raises(Dash::Ripestat::Error, prefix) { Dash::Ripestat.new.fetch(64496) }
+    end
+  end
+
   test "an HTTP error is an error naming the ASN" do
     stub_response "announced-prefixes", 64496, 503, "unavailable"
 

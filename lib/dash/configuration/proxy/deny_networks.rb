@@ -29,12 +29,19 @@ class Dash::Configuration::Proxy::DenyNetworks
   MAX_HOSTS = 100_000
   MAX_DOCUMENT_BYTES = 10 << 20
 
-  attr_reader :config, :lock, :context
+  attr_reader :config, :context
 
+  # `lock` is a Lock, or a callable that loads one: only a rule that names an
+  # ASN reads the lock, so a broken lock cannot stop an ips-only config.
   def initialize(config, lock:, context: "proxy/deny_networks")
     @config = config || {}
     @lock = lock
     @context = context
+  end
+
+  def lock
+    @lock = @lock.call if @lock.respond_to?(:call)
+    @lock
   end
 
   # Every ASN the rules name, ascending.

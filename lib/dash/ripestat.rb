@@ -17,6 +17,10 @@ class Dash::Ripestat
     prefixes = data("announced-prefixes", asn).fetch("prefixes", []).map { |entry| entry["prefix"].to_s }
     raise Error, "AS#{asn} announces no prefixes - check the number" if prefixes.empty?
 
+    if (odd = prefixes.find { |prefix| !Dash::Configuration::Proxy::DenyNetworks::Lock.plain_network?(prefix) })
+      raise Error, "AS#{asn}: RIPEstat answered #{odd}, which is not a plain network"
+    end
+
     {
       "holder" => data("as-overview", asn)["holder"].to_s,
       "prefixes" => Dash::Configuration::Proxy::DenyNetworks::Cidrs.collapse(prefixes)
