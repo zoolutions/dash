@@ -114,6 +114,16 @@ class ConfigurationProxyTlsTest < ActiveSupport::TestCase
 
   # ssl with no host is the *required* shape for on-demand TLS, so the
   # host check has to stand aside for it the way it already does for ssl_domains.
+  # dash-proxy refuses a scheme-relative URL (parseTLSOnDemandURL), but only
+  # after the SSH round trip.
+  test "on_demand_url rejects a scheme-relative URL" do
+    error = assert_raises(Dash::ConfigurationError) do
+      configuration "ssl" => { "on_demand_url" => "//app.example.com/ask" }
+    end
+
+    assert_equal "proxy/ssl: on_demand_url must be a path starting with '/' or an http(s) URL", error.message
+  end
+
   test "on_demand_url must name a host when it is a URL" do
     [ "http://:8080/ask", "https:///ask" ].each do |url|
       assert_raises(Dash::ConfigurationError, "expected #{url.inspect} to be rejected") do

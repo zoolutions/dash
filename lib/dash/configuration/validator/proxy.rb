@@ -240,7 +240,8 @@ class Dash::Configuration::Validator::Proxy < Dash::Configuration::Validator
               "both manage certificates for hostnames discovered at runtime, and only one can serve the handshake"
           end
 
-          unless valid_ssl_domains_source?(on_demand_url)
+          # dash-proxy reads a leading '//' as a scheme-relative URL and refuses it.
+          if !valid_ssl_domains_source?(on_demand_url) || on_demand_url.start_with?("//")
             error "on_demand_url must be a path starting with '/' or an http(s) URL"
           end
         end
@@ -899,8 +900,10 @@ class Dash::Configuration::Validator::Proxy < Dash::Configuration::Validator
       end
     end
 
-    # A URL needs a host: dash-proxy refuses one without (url.Parse →
-    # Hostname() == ""), and only after the SSH round trip. A regex, not
+    # A URL needs a host. dash-proxy refuses a redirects or deny source without
+    # one only after the SSH round trip; a domains source or on-demand URL with
+    # just a port gets through there, but can only reach the proxy container's
+    # own loopback, so every poll or check fails. A regex, not
     # URI.parse: Ruby's parser refuses IDN hosts and non-ASCII paths that Go's
     # accepts. Optional userinfo, then a host that is not empty or a bare port,
     # then the path, query or fragment.
