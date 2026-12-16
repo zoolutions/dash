@@ -522,8 +522,8 @@ proxy:
   # asks RIPEstat for each ASN's announced prefixes and holder name, and writes
   # them to `.dash/deny_networks.lock.yml`. Commit that file: every deploy reads
   # only the lock, so a deploy does not depend on RIPEstat and a prefix change is
-  # a diff you review. An ASN that is not in the lock fails every dash command
-  # until you run the refresh. Prefixes drift as networks change hands, so run
+  # a diff you review. An ASN that is not in the lock fails every command that
+  # loads the configuration; the refresh itself still runs and fixes it. Prefixes drift as networks change hands, so run
   # it again from time to time. It prints each ASN's holder: check it, a
   # mistyped number refuses someone else's network.
   #
@@ -537,9 +537,11 @@ proxy:
   # `dash deploy` or `dash app boot`.
   #
   # These rules stop traffic that comes from networks you can name, such as a
-  # cloud provider's. They do not stop declared crawlers, which honour
-  # `robots.txt` instead, nor scrapers that send each request from a different
-  # residential address and so have no network to list.
+  # cloud provider's. The crawler guard only checks a few known crawler
+  # addresses when the configuration loads; it does not recognise crawlers at
+  # request time, and `robots.txt` remains the way to turn declared crawlers
+  # away. Nor can the rules stop scrapers that send each request from a
+  # different residential address and so have no network to list.
   deny_networks:
     never_block:
       - 198.51.100.10          # our uptime monitor

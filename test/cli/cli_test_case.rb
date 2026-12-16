@@ -38,19 +38,20 @@ class CliTestCase < ActiveSupport::TestCase
       @deny_rules_digest = deny_networks.digest
     end
 
-    # The upload of `name`'s rules document comes before the deploy that names it,
-    # and the deploy names exactly the uploaded file.
+    # On `host`, the upload of `name`'s rules document comes before the deploy
+    # that names it, and that deploy names exactly the uploaded file.
     def assert_deny_rules_uploaded_before(output, deploy, name:, host:)
       digest = @deny_rules_digest
       directory = ".dash/proxy/apps-config/app/deny_rules/#{name}"
-      upload = output.index("Uploading \"{\\\"rules\\\":[{\\\"networks\\\":[\\\"203.0.113.0/24\\\"]}]}\" to #{directory}/#{digest}.json on #{host}")
-      deploying = output.index(deploy, upload.to_i)
-
+      lines = output.lines
+      upload = lines.index { |line| line.include?("Uploading \"{\\\"rules\\\":[{\\\"networks\\\":[\\\"203.0.113.0/24\\\"]}]}\" to #{directory}/#{digest}.json on #{host}") }
       assert upload, output
+
+      deploying = lines[upload..].find { |line| line.include?(deploy) && line.include?(" on #{host}") }
       assert deploying, output
+      assert_includes deploying, "--deny-rules-file=\"/home/dash-proxy/.apps-config/app/deny_rules/#{name}/#{digest}.json\""
       assert_match "mkdir -p #{directory} on #{host}", output
       assert_match "find #{directory} -maxdepth 1 -type f -name '*.json' ! -name #{digest}.json -delete on #{host}", output
-      assert_match "--deny-rules-file=\"/home/dash-proxy/.apps-config/app/deny_rules/#{name}/#{digest}.json\"", output[deploying..]
     end
 
     # Every command the Printer backend was handed during the block, in order. Only what a

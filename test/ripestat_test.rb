@@ -36,6 +36,16 @@ class RipestatTest < ActiveSupport::TestCase
     assert_match "AS64500 announces no prefixes", error.message
   end
 
+  test "an answer whose prefixes are not a list of prefix entries is an error" do
+    [ { prefixes: nil }, { prefixes: "192.0.2.0/24" }, { prefixes: [ "192.0.2.0/24" ] }, { prefixes: [ { prefix: nil } ] } ].each do |data|
+      stub_ok "announced-prefixes", 64496, data
+      stub_ok "as-overview", 64496, { holder: "EXAMPLE-NET" }
+
+      error = assert_raises(Dash::Ripestat::Error, data.inspect) { Dash::Ripestat.new.fetch(64496) }
+      assert_match "AS64496", error.message
+    end
+  end
+
   # The lock refuses these, so writing one would break every later load.
   test "an IPv4-mapped or zoned prefix is an error" do
     [ "::ffff:192.0.2.0/120", "fe80::/64%eth0" ].each do |prefix|

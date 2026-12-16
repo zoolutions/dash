@@ -46,9 +46,14 @@ class Dash::Cli::Proxy::NetworksRefresh
     def check_shape!(context, block)
       rules = block["rules"]
 
-      unless rules.nil? || (rules.is_a?(Array) && rules.all? { |rule| rule.is_a?(Hash) && Array(rule["asns"]).all?(Integer) })
+      unless rules.nil? || (rules.is_a?(Array) && rules.all? { |rule| rule.is_a?(Hash) && asns?(rule) })
         raise Dash::ConfigurationError, "#{context}: rules must be a list of rules whose asns are numbers - run `dash config` for the details"
       end
+    end
+
+    # Absent, or a list of numbers: what the validator accepts.
+    def asns?(rule)
+      !rule.key?("asns") || (rule["asns"].is_a?(Array) && rule["asns"].all?(Integer))
     end
 
     # An unreadable lock is what this command is for: write it again from scratch.

@@ -87,9 +87,16 @@ class Dash::Configuration::Proxy::DenyNetworks::Lock
     HEADER + { "asns" => asns }.to_yaml.delete_prefix("---\n")
   end
 
+  # Through a temporary file and a rename: refresh takes no deploy lock, so a
+  # command loading the configuration meanwhile sees the old lock or the new one.
   def write
-    FileUtils.mkdir_p File.dirname(self.class.path)
-    File.write self.class.path, to_yaml
+    path = self.class.path
+    FileUtils.mkdir_p File.dirname(path)
+    temporary = "#{path}.#{Process.pid}.tmp"
+    File.write temporary, to_yaml
+    File.rename temporary, path
+  ensure
+    FileUtils.rm_f temporary if temporary
   end
 
   private

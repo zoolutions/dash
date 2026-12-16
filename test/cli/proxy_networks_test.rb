@@ -117,6 +117,20 @@ class CliProxyNetworksTest < CliTestCase
     end
   end
 
+  # Array() would let a bare number or a nil through, write the lock, and leave
+  # `dash config` failing on the same key.
+  test "asns that are not a list point at dash config" do
+    [ "asns: 64511", "asns: ~" ].each do |asns|
+      with_test_secrets do
+        File.write "test/fixtures/deploy_with_bad_asns.yml", File.read(FIXTURE).sub("asns: [ 64511 ]", asns)
+
+        error = assert_raises(Dash::ConfigurationError, asns) { dash "proxy", "networks", "refresh", "-c", "test/fixtures/deploy_with_bad_asns.yml" }
+        assert_match "dash config", error.message
+        assert_not File.exist?(LOCK)
+      end
+    end
+  end
+
   test "an ips entry that is not an address names its path" do
     with_test_secrets do
       File.write "test/fixtures/deploy_with_bad_ips.yml", File.read(FIXTURE).sub("- 192.0.2.0/24", "- not-an-ip")

@@ -84,7 +84,8 @@ class Views::Docs::Pages::TrafficShaping < DocsUI::Page
         `deny_networks` turns ASNs into prefixes with `dash proxy networks
         refresh`, which writes `.dash/deny_networks.lock.yml` for you to
         commit; deploys read only that file. A rule that would refuse a known
-        crawler or a `never_block` address fails the configuration. The
+        crawler fails the configuration unless it sets `crawler_guard: false`;
+        one that would refuse a `never_block` address always does. The
         [proxy reference](/docs/proxy) has the whole workflow.
 
         Two enforcement notes, straight from the config validation:

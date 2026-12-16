@@ -65,6 +65,25 @@ class ConfigurationProxyDenyNetworksLockTest < ActiveSupport::TestCase
     end
   end
 
+  # Refresh takes no deploy lock, so a reader must see the old file or the new
+  # one, never a truncated one.
+  test "write replaces the file by rename, leaving no temporary file behind" do
+    with_test_secrets do
+      entries = { 64496 => { "holder" => "EXAMPLE-NET", "prefixes" => [ "192.0.2.0/24" ] } }
+      File.expects(:rename).with { |from, to| from.start_with?(".dash/") && to == ".dash/deny_networks.lock.yml" }.once.returns(0)
+
+      Lock.new(entries).write
+    end
+  end
+
+  test "write leaves nothing but the lock in .dash" do
+    with_test_secrets do
+      Lock.new(64496 => { "holder" => "X", "prefixes" => [ "192.0.2.0/24" ] }).write
+
+      assert_equal [ ".dash/deny_networks.lock.yml" ], Dir.glob(".dash/*deny_networks*", File::FNM_DOTMATCH)
+    end
+  end
+
   # Another destination's ASNs stay: one lock file serves every destination.
   test "merge replaces the refreshed ASNs and keeps the others" do
     lock = Lock.new(

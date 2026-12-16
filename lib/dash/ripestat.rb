@@ -14,7 +14,12 @@ class Dash::Ripestat
 
   # { "holder" => "...", "prefixes" => [ collapsed CIDRs ] }
   def fetch(asn)
-    prefixes = data("announced-prefixes", asn).fetch("prefixes", []).map { |entry| entry["prefix"].to_s }
+    entries = data("announced-prefixes", asn)["prefixes"]
+    unless entries.is_a?(Array) && entries.all? { |entry| entry.is_a?(Hash) && entry["prefix"].is_a?(String) }
+      raise Error, "AS#{asn}: RIPEstat announced-prefixes answered no list of prefixes"
+    end
+
+    prefixes = entries.map { |entry| entry["prefix"] }
     raise Error, "AS#{asn} announces no prefixes - check the number" if prefixes.empty?
 
     if (odd = prefixes.find { |prefix| !Dash::Configuration::Proxy::DenyNetworks::Lock.plain_network?(prefix) })
