@@ -58,7 +58,7 @@ class ConfigurationProxyRedirectsSourceTest < ActiveSupport::TestCase
   end
 
   test "redirects_source source must be a path or http url" do
-    [ "example.com/redirects", "ftp://example.com/redirects", "redirects" ].each do |source|
+    [ "example.com/redirects", "ftp://example.com/redirects", "redirects", "http://:8080/redirects", "https:///redirects" ].each do |source|
       assert_raises(Dash::ConfigurationError, "expected #{source.inspect} to be rejected") do
         configuration "redirects_source" => { "source" => source }
       end
@@ -72,6 +72,13 @@ class ConfigurationProxyRedirectsSourceTest < ActiveSupport::TestCase
       assert_raises(Dash::ConfigurationError, "expected interval #{interval.inspect} to be rejected") do
         configuration "redirects_source" => { "source" => "/redirects", "interval" => interval }
       end
+    end
+  end
+
+  # Go's url.Parse takes these; Ruby's URI.parse does not, so the check must not use it.
+  test "redirects_source accepts an IDN host and a non-ASCII path" do
+    [ "https://münchen.example/redirects", "http://api.example.com/omdirigeringar/å" ].each do |source|
+      assert_equal source, deploy_options("redirects_source" => { "source" => source })[:"redirects-source"]
     end
   end
 

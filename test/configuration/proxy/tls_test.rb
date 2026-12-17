@@ -114,6 +114,31 @@ class ConfigurationProxyTlsTest < ActiveSupport::TestCase
 
   # ssl with no host is the *required* shape for on-demand TLS, so the
   # host check has to stand aside for it the way it already does for ssl_domains.
+  # dash-proxy refuses a scheme-relative URL (parseTLSOnDemandURL), but only
+  # after the SSH round trip.
+  test "on_demand_url rejects a scheme-relative URL" do
+    error = assert_raises(Dash::ConfigurationError) do
+      configuration "ssl" => { "on_demand_url" => "//app.example.com/ask" }
+    end
+
+    assert_equal "proxy/ssl: on_demand_url must be a path starting with '/' or an http(s) URL", error.message
+  end
+
+  test "on_demand_url must name a host when it is a URL" do
+    [ "http://:8080/ask", "https:///ask" ].each do |url|
+      assert_raises(Dash::ConfigurationError, "expected #{url.inspect} to be rejected") do
+        configuration "ssl" => { "on_demand_url" => url }
+      end
+    end
+  end
+
+  # Go's url.Parse takes these; Ruby's URI.parse does not, so the check must not use it.
+  test "on_demand_url accepts an IDN host and a non-ASCII path" do
+    [ "https://münchen.example/ask", "https://app.example.com/fråga" ].each do |url|
+      assert_equal url, proxy_options("ssl" => { "on_demand_url" => url })[:"tls-on-demand-url"]
+    end
+  end
+
   test "ssl without a host is allowed when on_demand_url is set" do
     assert configuration("ssl" => { "on_demand_url" => "/ask" })
   end

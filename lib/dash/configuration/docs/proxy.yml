@@ -329,7 +329,7 @@ proxy:
   #
   # Authentication tokens live in the PROXY's environment, not the app's: polls
   # send `DASH_PROXY_REDIRECTS_TOKEN` as a bearer token when set, and
-  # `POST /.dash-proxy/redirects/refresh` nudges an immediate re-poll when
+  # `POST /.kamal-proxy/redirects/refresh` nudges an immediate re-poll when
   # authenticated with `DASH_PROXY_REFRESH_TOKEN`. Set both via
   # `proxy.run.options.env`, next to `DASH_PROXY_DOMAINS_TOKEN` — never as
   # deploy flags, which leak into process listings and audit logs. The
@@ -556,6 +556,36 @@ proxy:
           - 203.0.113.0/24
       - asns: [ 64500 ]
         crawler_guard: false   # this rule may cover the built-in crawler addresses
+
+  # Application-published deny rules
+  #
+  # Poll the application for deny rules, so changing the list is not a deploy.
+  # `source` is a path resolved against this service, or an absolute http(s)
+  # URL. The app answers with the same document `deny_networks` uploads:
+  # `{"rules": [{"hosts": [...], "networks": [...]}]}`, where `networks` are
+  # addresses and CIDR ranges (no ASNs) and a rule without `hosts` covers every
+  # host. `{"rules": []}` clears the list. A document with one invalid rule is
+  # rejected whole, and a rejected or failed poll keeps the last good rules.
+  #
+  # The polled rules compose with `deny_ips` and `deny_networks`: a client that
+  # matches any of them is refused. The crawler guard and `never_block` do not
+  # apply to them: the application owns that list.
+  #
+  # `interval` is the poll interval in seconds (proxy default 300, minimum 10).
+  #
+  # Authentication tokens live in the PROXY's environment, not the app's: polls
+  # send `DASH_PROXY_DENY_TOKEN` as a bearer token when set, and
+  # `POST /.kamal-proxy/deny/refresh` polls again at once when authenticated with
+  # `DASH_PROXY_REFRESH_TOKEN`. Set both via `proxy.run.options.env`, like the
+  # tokens of `redirects_source` — never as deploy flags, which leak into process
+  # listings and audit logs. The `KAMAL_PROXY_`-prefixed names are still read as
+  # a fallback.
+  #
+  # A role's own `deny_source` is rejected when a loadbalancer is configured:
+  # the loadbalancer polls the root block's source for every host.
+  deny_source:
+    source: /internal/proxy/deny
+    interval: 300
   #
   # ### Notes
   # - The health check path is served without an address check and without a rate
@@ -916,7 +946,7 @@ proxy:
                                    # below already embeds its ghcr.io host
     repository: ghcr.io/zoolutions/dash-proxy # Container repository for the
                                    # dash-proxy image (this is the default)
-    version: v1.1.0.8              # Version tag of the dash-proxy image to use.
+    version: v1.1.0.9              # Version tag of the dash-proxy image to use.
                                    # Defaults to the minimum version this gem
                                    # requires - only pin it to roll forward early,
                                    # never below the default

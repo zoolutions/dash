@@ -5,9 +5,9 @@
 # inside an unrelated deploy, as "manifest unknown" from registry:4443.
 set -e
 
-# Onto stdout, all of it: the harness's failure message only carries stdout
-# (integration_test.rb#docker_compose discards the stderred capture), so an
-# error printed to stderr here is an error nobody sees.
+# Onto stdout, all of it, so the failure message that
+# integration_test.rb#docker_compose raises shows this script's output in the
+# order it was printed.
 exec 2>&1
 
 install_dash() {

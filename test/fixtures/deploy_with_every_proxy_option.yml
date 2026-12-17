@@ -131,6 +131,9 @@ proxy:
           - www.example.com
         ips:
           - 192.0.2.0/24
+  deny_source:
+    source: /internal/proxy/deny
+    interval: 300
   client_ip:
     header: CF-Connecting-IP
     trusted_proxies:

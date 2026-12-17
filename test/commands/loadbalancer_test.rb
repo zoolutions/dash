@@ -209,6 +209,15 @@ class CommandsLoadbalancerTest < ActiveSupport::TestCase
     assert_includes command, "--cache-max-ttl=\"300s\""
   end
 
+  test "deploy re-adds the deny source at the load balancer" do
+    @config[:proxy]["deny_source"] = { "source" => "/internal/proxy/deny", "interval" => 300 }
+
+    command = new_command.deploy(targets: [ "1.1.1.1" ])
+
+    assert_includes command, "--deny-source=\"/internal/proxy/deny\""
+    assert_includes command, "--deny-interval=\"300s\""
+  end
+
   test "deploy strips sleep and compress at the load balancer" do
     @config[:proxy]["sleep"] = { "after" => 300 }
     @config[:proxy]["compress"] = true

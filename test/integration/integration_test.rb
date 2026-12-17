@@ -51,13 +51,17 @@ class IntegrationTest < ActiveSupport::TestCase
     def docker_compose(*commands, capture: false, raise_on_error: true)
       command = "TEST_ID=#{ENV["TEST_ID"]} COMPOSE_PROJECT_NAME=#{COMPOSE_PROJECT} docker compose #{commands.join(" ")}"
       succeeded = false
+      errors = nil
       if capture || !ENV["DEBUG"]
-        result = stdouted { stderred { succeeded = system("cd test/integration && #{command}") } }
+        # stderr is kept apart from the result (callers parse stdout), but a
+        # failure needs it: compose writes its errors there, and without it the
+        # message below ends in an empty "and output:".
+        result = stdouted { errors = stderred { succeeded = system("cd test/integration && #{command}") } }
       else
         succeeded = system("cd test/integration && #{command}")
       end
 
-      raise "Command `#{command}` failed with error code `#{$?}`, and output:\n#{result}" if !succeeded && raise_on_error
+      raise "Command `#{command}` failed with error code `#{$?}`, and output:\n#{[ result, errors ].compact_blank.join("\n")}" if !succeeded && raise_on_error
       result
     end
 
