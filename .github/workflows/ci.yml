@@ -53,6 +53,7 @@ jobs:
           - "3.3"
           - "3.4"
           - "4.0"
+          - "4.1"
         gemfile:
           - Gemfile
           - gemfiles/rails_edge.gemfile
@@ -75,7 +76,7 @@ jobs:
         run: rm Gemfile.lock
 
       - name: Install Ruby
-        uses: ruby/setup-ruby@14594264cd68ce8a2345dd349bc3d138a4ef85c8 # v1.327.0
+        uses: ruby/setup-ruby@f884dc15baee04711bdc8ba045734660bee089a8 # v1.350.0
         with:
           ruby-version: ${{ matrix.ruby-version }}
           bundler-cache: true
@@ -99,9 +100,9 @@ jobs:
       - name: Run tests
         run: bin/test
         env:
-          # Exact matches: the matrix pins "3.4" / "4.0" with no patch level, so a
+          # Exact matches: the matrix pins "3.4" / "4.0" / "4.1" with no patch level, so a
           # prefix like '3.4.' never matched and this flag silently never applied (#170).
-          RUBYOPT: ${{ (matrix.ruby-version == '3.4' || matrix.ruby-version == '4.0') && '--enable=frozen-string-literal' || '' }}
+          RUBYOPT: ${{ (matrix.ruby-version == '3.4' || matrix.ruby-version == '4.0' || matrix.ruby-version == '4.1') && '--enable=frozen-string-literal' || '' }}
 
       - name: Check disk usage
         if: always()
