@@ -84,6 +84,7 @@ GEM
       nokogiri (>= 1.12.0)
     mcp (1.6.1)
       json_schemer (>= 2.4)
+    mini_portile2 (2.8.9)
     minitest (5.27.0)
     mocha (3.0.1)
       ruby2_keywords (>= 0.0.5)
@@ -92,6 +93,9 @@ GEM
     net-sftp (4.0.0)
       net-ssh (>= 5.0.0, < 8.0.0)
     net-ssh (7.3.0)
+    nokogiri (1.19.3)
+      mini_portile2 (~> 2.8.2)
+      racc (~> 1.4)
     nokogiri (1.19.3-aarch64-linux-gnu)
       racc (~> 1.4)
     nokogiri (1.19.3-aarch64-linux-musl)
@@ -205,6 +209,7 @@ PLATFORMS
   aarch64-linux
   aarch64-linux-musl
   arm64-darwin
+  ruby
   x86_64-darwin
   x86_64-linux
   x86_64-linux-musl
@@ -219,4 +224,4 @@ DEPENDENCIES
   rubocop-rails-omakase
 
 BUNDLED WITH
-   2.6.5
+  4.0.14

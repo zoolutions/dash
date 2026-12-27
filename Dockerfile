@@ -14,7 +14,7 @@ COPY lib/dash/version.rb /dash/lib/dash/version.rb
 
 # Install system dependencies
 RUN apk add --no-cache build-base git docker-cli openssh-client-default yaml-dev \
-    && gem install bundler --version=2.6.5 \
+    && gem install bundler --version=4.0.14 \
     && bundle install
 
 # Copy the rest of our application code into the container.

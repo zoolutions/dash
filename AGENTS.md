@@ -7,7 +7,7 @@ Copilot, Codex. Claude-only extras (commands, settings) live under `.claude/`; t
 
 ## Tech Stack
 
-- **Ruby**: 3.2–4.0 (CI matrix), Thor CLI, SSHKit + net-ssh, Zeitwerk
+- **Ruby**: 3.2–4.1 (CI matrix), Thor CLI, SSHKit + net-ssh, Zeitwerk
 - **Gem**: `dash`, built from `dash.gemspec`
 - **Proxy**: ghcr.io/zoolutions/dash-proxy (sibling repo `../kamal-proxy` → `zoolutions/dash-proxy`)
 - **Testing**: minitest + mocha; integration tests run real deploys in Docker
@@ -108,14 +108,14 @@ labels kit (canonical copy in docs-kit): never edit them in place.
 
 - Unit: everything under `test/` except `test/integration` — genuinely no Docker needed. `test_helper.rb` pins `Dash::Utils.docker_arch` and stubs `Dash::Docker.included_files`, so the suite is green whether or not a daemon is running. The old "two builder tests fail on Apple Silicon" caveat is gone — they were reading the local daemon's architecture.
 - Integration: real deploys against Docker-in-Docker VMs; pulls `ghcr.io/zoolutions/dash-proxy:$MINIMUM_VERSION` — the tag must be published or the suite fails.
-- CI: rubocop + actionlint/zizmor + Ruby 3.2–4.0 matrix on `main`.
+- CI: rubocop + actionlint/zizmor + Ruby 3.2–4.1 matrix on `main`.
 - Multi-host fixtures with a >1-host primary role need `loadbalancer: false` under `proxy:` — the loadbalancer auto-activates and the dind harness can't support it.
 
 ## Workflow
 
 - **Verify:** `bundle exec rubocop --parallel` · `bundle exec ruby -Itest -e 'Dir["test/**/*_test.rb"].grep_v(/integration/).each { |f| require File.expand_path(f) }'` (unit, no Docker) · `bin/test` before merging when deploy/proxy/boot paths changed (Docker + the published proxy image at `MINIMUM_VERSION`)
 - **Specs:** fast loop `bundle exec ruby -Itest <test file>`; full suite `bin/test`; two worktrees at once: unit yes, integration one at a time (shared Docker daemon); Takt jobs (`takt.yml`, image `.devcontainer/`) `takt run unit`, `takt run --env TEST=<files> test`, `takt run docs`, `takt run lint`; `docker` and `bin/test` stay local (jobs have no Docker daemon)
-- **CI:** required `Tests (Ruby 3.2)`, `3.3`, `3.4`, `4.0`, `cubic · AI code reviewer` (branch must be up to date); `RuboCop` and `GitHub Actions audit` report only; `Docs site / Build & test` on `docs/**` or `.github/workflows/docs-ci.yml`; full suite on the PR; failure report none
+- **CI:** required `Tests (Ruby 3.2)`, `3.3`, `3.4`, `4.0`, `cubic · AI code reviewer` (branch must be up to date); `Tests (Ruby 4.1)` is not in the ruleset yet, so keep it green; `RuboCop` and `GitHub Actions audit` report only; `Docs site / Build & test` on `docs/**` or `.github/workflows/docs-ci.yml`; full suite on the PR; failure report none
 - **Review bot:** cubic
 - **Merge:** squash — `gh pr merge <PR> --squash --delete-branch`; fallback after the gate, when only the ruleset's one-approval rule blocks: `--admin` (Critical Rules #1)
 - **PR contract:** `## Summary`, `## Test plan`; exactly one `type` + at least one `area` label (`## Labels`); plain Markdown body, backticks never escaped, `--body-file` for long ones
