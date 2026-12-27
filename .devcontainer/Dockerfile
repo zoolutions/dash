@@ -12,14 +12,15 @@ ARG RUBY_VERSION=3.4
 
 FROM docker.io/library/ruby:${RUBY_VERSION}-slim
 
-# Build tools for native gems; git for bin/ scripts and git-sourced gems;
-# openssh-client and docker-cli for the commands the gem shells out to.
+# Build tools for native gems (libssl-dev: net-ssh 8 needs the openssl gem); git for
+# bin/ scripts and git-sourced gems; openssh-client and docker-cli for the commands the gem shells out to.
 RUN apt-get update -qq && \
     apt-get install --no-install-recommends -y \
       build-essential \
       ca-certificates \
       docker-cli \
       git \
+      libssl-dev \
       libyaml-dev \
       openssh-client \
       pkg-config \

@@ -20,6 +20,7 @@ services:
       context: docker/deployer
     environment:
       - TEST_ID=${TEST_ID:-}
+      - NET_SSH_MAJOR=${NET_SSH_MAJOR:-}
     volumes:
       - ../..:/kamal
       - shared:/shared

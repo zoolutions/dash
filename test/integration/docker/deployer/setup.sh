@@ -14,7 +14,19 @@ install_dash() {
   cd /kamal && gem build dash.gemspec -o /tmp/dash.gem && gem install /tmp/dash.gem
 }
 
+# The deployer has its own gems, so BUNDLE_GEMFILE does not choose the net-ssh these
+# deploys run on. NET_SSH_MAJOR (ci.yml) does: `gem install` keeps an installed version
+# the gemspec allows. The bundle volume outlives a run, so drop what the last one left.
+if [ -n "$NET_SSH_MAJOR" ]; then
+  gem uninstall net-ssh --all --force --executables
+  gem install net-ssh --version "~> ${NET_SSH_MAJOR}.0"
+fi
+
 install_dash
+
+if [ -n "$NET_SSH_MAJOR" ]; then
+  ruby -e 'gem "dash"; require "net/ssh"; abort "expected net-ssh #{ENV["NET_SSH_MAJOR"]}, loaded #{Net::SSH::Version::STRING}" unless Net::SSH::Version::MAJOR == ENV["NET_SSH_MAJOR"].to_i'
+fi
 
 # Seed the private registry with the proxy image (pulled directly from ghcr.io,
 # which bypasses the hub_cache mirror) so the proxy.run.registry option stays
