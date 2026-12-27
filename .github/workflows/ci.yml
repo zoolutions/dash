@@ -60,13 +60,24 @@ jobs:
         exclude:
           - ruby-version: "3.2"
             gemfile: gemfiles/rails_edge.gemfile
-    name: ${{ format('Tests (Ruby {0})', matrix.ruby-version) }}
+        # The legs above resolve to net-ssh 8. These run net-ssh 7 on the oldest and
+        # newest Ruby, in the unit suite and in the integration deployer.
+        include:
+          - ruby-version: "3.2"
+            gemfile: gemfiles/net_ssh_7.gemfile
+            net-ssh: "7"
+          - ruby-version: "4.1"
+            gemfile: gemfiles/net_ssh_7.gemfile
+            net-ssh: "7"
+    # Rulesets require the plain `Tests (Ruby X)` names: never rename them.
+    name: ${{ format(matrix.net-ssh && 'Tests (Ruby {0}, net-ssh {1})' || 'Tests (Ruby {0})', matrix.ruby-version, matrix.net-ssh) }}
     runs-on: ubuntu-26.04
     env:
       BUNDLE_GEMFILE: ${{ github.workspace }}/${{ matrix.gemfile }}
       # Every job resolves from scratch (Gemfile.lock is removed below), so one
       # rubygems.org blip fails the whole job - give bundler extra retries.
       BUNDLE_RETRY: "6"
+      NET_SSH_MAJOR: ${{ matrix.net-ssh || '8' }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -80,6 +91,14 @@ jobs:
         with:
           ruby-version: ${{ matrix.ruby-version }}
           bundler-cache: true
+
+      - name: Check the net-ssh major under test
+        run: |
+          bundle exec ruby -e '
+            require "net/ssh"
+            puts "net-ssh #{Net::SSH::Version::STRING}"
+            abort "expected net-ssh #{ENV["NET_SSH_MAJOR"]}" unless Net::SSH::Version::MAJOR == ENV["NET_SSH_MAJOR"].to_i
+          '
 
       - name: Configure Docker with overlay2 storage driver
         run: |

@@ -347,7 +347,7 @@ class SSHKit::Runner::Group
   prepend NoTrailingWait
 end
 
-# Avoid net-ssh debug, until https://github.com/net-ssh/net-ssh/pull/953 is merged
+# Avoid net-ssh 7 printing forwarding debug (net-ssh 8 logs it, https://github.com/net-ssh/net-ssh/pull/953)
 module NetSshForwardingNoPuts
   def puts(*)
   end

@@ -1,0 +1,5 @@
+# net-ssh 7, the older major dash supports. Without a lockfile the main Gemfile
+# resolves to net-ssh 8.
+eval_gemfile "../Gemfile"
+
+gem "net-ssh", "~> 7.3"
