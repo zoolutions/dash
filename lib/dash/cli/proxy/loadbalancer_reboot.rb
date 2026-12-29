@@ -2,9 +2,12 @@
 # configuration. Shared by `dash proxy reboot` and the drift-detected reboot
 # on boot - the same sequence either way, so the two paths cannot diverge.
 #
-# Unlike the proxy hosts' port-holder handoff this is stop -> run: the
-# loadbalancer keeps its service state in the config volume, which the
-# replacement container re-mounts, so every app's routes survive the gap.
+# Unlike the proxy hosts' port-holder handoff this is stop -> run, with
+# everything that can fail or take long - the ownership check, the image pull,
+# the secrets upload, the record of what is about to run - done first, while
+# the old container still serves. The loadbalancer keeps its service state in
+# the config volume, which the replacement container re-mounts, so every app's
+# routes survive the gap.
 class Dash::Cli::Proxy::LoadbalancerReboot
   READY_TIMEOUT = 30
 
@@ -19,6 +22,11 @@ class Dash::Cli::Proxy::LoadbalancerReboot
   def run
     execute *DASH.auditor.record("Rebooted loadbalancer"), verbosity: :debug
     execute *DASH.registry.login
+
+    # Before the pull, and before the secrets: another app's record refuses this
+    # reboot while its container and its credentials are still untouched.
+    claim.verify_run_config_owner
+    pull_image
     ensure_network
 
     # After the network the bridge attaches the legacy network's containers to,
@@ -29,18 +37,16 @@ class Dash::Cli::Proxy::LoadbalancerReboot
     # (zoolutions/dash#168, see Dash::Commands::Loadbalancer#legacy_rename).
     execute *DASH.loadbalancer.prepare_boot
 
+    sync_proxy_secrets
+
+    # Last before the stop: after the pull, whose failure must not leave a
+    # record of a configuration that never ran, and before the removal, so a
+    # failed write cannot leave the host with no container to serve.
+    claim.claim_run_config(replace: true)
+
     info "Stopping and removing #{DASH.loadbalancer.container_name} on #{host}, if running..."
     execute *DASH.loadbalancer.stop, raise_on_non_zero_exit: false
     execute *DASH.loadbalancer.remove_container
-
-    if (lb_run = DASH.loadbalancer_config.run).secrets?
-      execute *DASH.loadbalancer.ensure_proxy_directory
-      upload! lb_run.secrets_io, lb_run.secrets_path, mode: "0600"
-    else
-      execute *DASH.loadbalancer.remove_proxy_secrets_file, raise_on_non_zero_exit: false
-    end
-
-    Dash::Cli::Proxy::LoadbalancerClaim.new(host, sshkit).claim_run_config(replace: true)
     execute *DASH.loadbalancer.run
 
     wait_until_ready
@@ -53,6 +59,28 @@ class Dash::Cli::Proxy::LoadbalancerReboot
   end
 
   private
+    def claim
+      @claim ||= Dash::Cli::Proxy::LoadbalancerClaim.new(host, sshkit)
+    end
+
+    # `docker run` would pull a missing image itself, with the edge already
+    # down: for the length of the pull, or for good when the registry refuses.
+    def pull_image
+      info "Pulling dash-proxy image on #{host}..."
+      execute *DASH.loadbalancer.pull
+    end
+
+    # Only the next `docker run --env-file` reads the file, so the running
+    # container does not notice, and a failed upload leaves it serving.
+    def sync_proxy_secrets
+      if (lb_run = DASH.loadbalancer_config.run).secrets?
+        execute *DASH.loadbalancer.ensure_proxy_directory
+        upload! lb_run.secrets_io, lb_run.secrets_path, mode: "0600"
+      else
+        execute *DASH.loadbalancer.remove_proxy_secrets_file, raise_on_non_zero_exit: false
+      end
+    end
+
     # Before the old container is stopped: `docker run` against a missing
     # network would otherwise fail with the edge already down. A dedicated
     # loadbalancer host has no other path that creates the network

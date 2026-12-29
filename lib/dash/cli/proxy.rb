@@ -98,10 +98,28 @@ class Dash::Cli::Proxy < Dash::Cli::Base
           # `test -f` once it has been.
           execute *DASH.loadbalancer.prepare_boot
 
+          # The same drift detection the proxy hosts get: a loadbalancer booted
+          # with a different config digest reboots below (or warns, when
+          # automatic reboot is off) instead of serving a stale config forever.
+          state = Dash::Commands::Proxy::State.parse(
+            capture_with_info(*DASH.loadbalancer.inspect_state, raise_on_non_zero_exit: false)
+          )
+
+          drifted = state.exists? && state.digest.to_s != DASH.loadbalancer_config.run_config_digest
+          claim = Dash::Cli::Proxy::LoadbalancerClaim.new(host, self)
+
+          # Before the secrets: an app the record refuses must not replace the
+          # credentials the owner's container boots with. A drifted loadbalancer
+          # that is not rebooted keeps its container, so there the refusal only
+          # leaves the credentials alone.
+          claim.verify_run_config_owner if auto_reboot || !drifted
+
           # The load balancer terminates TLS and owns the cache, so its host
           # needs the proxy secrets (acme credentials, cache store) just like
           # the proxy hosts do.
-          if (lb_run = DASH.loadbalancer_config.run).secrets?
+          if claim.run_config_refused?
+            info "Leaving the proxy secrets on #{host} to the app that booted the loadbalancer"
+          elsif (lb_run = DASH.loadbalancer_config.run).secrets?
             execute *DASH.loadbalancer.ensure_proxy_directory
             upload! lb_run.secrets_io, lb_run.secrets_path, mode: "0600"
           else
@@ -116,14 +134,7 @@ class Dash::Cli::Proxy < Dash::Cli::Base
             Dash::Cli::App::SslCertificates.new(host, role, self).run
           end
 
-          # The same drift detection the proxy hosts get: a loadbalancer booted
-          # with a different config digest reboots below (or warns, when
-          # automatic reboot is off) instead of serving a stale config forever.
-          state = Dash::Commands::Proxy::State.parse(
-            capture_with_info(*DASH.loadbalancer.inspect_state, raise_on_non_zero_exit: false)
-          )
-
-          if state.exists? && state.digest.to_s != DASH.loadbalancer_config.run_config_digest
+          if drifted
             if auto_reboot
               # Leave the old loadbalancer serving until its reboot below.
               lb_drifted << host.to_s
@@ -132,7 +143,7 @@ class Dash::Cli::Proxy < Dash::Cli::Base
               execute *DASH.loadbalancer.start_or_run
             end
           else
-            Dash::Cli::Proxy::LoadbalancerClaim.new(host, self).claim_run_config
+            claim.claim_run_config
             execute *DASH.loadbalancer.start_or_run
           end
         end
@@ -426,23 +437,27 @@ class Dash::Cli::Proxy < Dash::Cli::Base
       end
     when "start"
       if DASH.config.proxy.load_balancing?
-        on(DASH.config.proxy.effective_loadbalancer) do |host|
-          execute *DASH.registry.login
-          # start_or_run falls through to `docker run` on a host with no
-          # container, so this is a volume-creating path too and gets the same
-          # bridge boot and reboot do (zoolutions/dash#168). It also makes the
-          # apps-config directory the bind mount would otherwise have docker
-          # create root-owned.
-          execute *DASH.loadbalancer.prepare_boot
-          execute *DASH.loadbalancer.start_or_run
+        with_loadbalancer_lock do
+          on(DASH.config.proxy.effective_loadbalancer) do |host|
+            execute *DASH.registry.login
+            # start_or_run falls through to `docker run` on a host with no
+            # container, so this is a volume-creating path too and gets the same
+            # bridge boot and reboot do (zoolutions/dash#168). It also makes the
+            # apps-config directory the bind mount would otherwise have docker
+            # create root-owned.
+            execute *DASH.loadbalancer.prepare_boot
+            execute *DASH.loadbalancer.start_or_run
+          end
         end
       else
         puts "Load balancing is not configured"
       end
     when "stop"
       if DASH.config.proxy.load_balancing?
-        on(DASH.config.proxy.effective_loadbalancer) do |host|
-          execute *DASH.loadbalancer.stop, raise_on_non_zero_exit: false
+        with_loadbalancer_lock do
+          on(DASH.config.proxy.effective_loadbalancer) do |host|
+            execute *DASH.loadbalancer.stop, raise_on_non_zero_exit: false
+          end
         end
       else
         puts "Load balancing is not configured"
@@ -704,6 +719,28 @@ class Dash::Cli::Proxy < Dash::Cli::Base
       hosts = DASH.hosts
       hosts |= [ DASH.config.proxy.effective_loadbalancer ] if boots_loadbalancer?
       hosts
+    end
+
+    # Only what the command touches: `boot --skip-loadbalancer` leaves the load
+    # balancer alone, so it does not make a deploy that needs it wait.
+    def server_lock_hosts
+      if @loadbalancer_only
+        loadbalancer_lock_hosts
+      elsif options[:skip_loadbalancer]
+        super
+      else
+        super | loadbalancer_lock_hosts
+      end
+    end
+
+    # Starting or stopping the load balancer by hand is how an outage is ended, so it
+    # needs neither the proxy hosts nor the deploy lock on the primary one - either may
+    # be down. The lock on its own host is enough: every reboot of it holds that too.
+    def with_loadbalancer_lock
+      @loadbalancer_only = true
+      modify(server_lock: true) { yield }
+    ensure
+      @loadbalancer_only = false
     end
 
     def boots_loadbalancer?

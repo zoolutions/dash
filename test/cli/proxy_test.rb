@@ -210,6 +210,23 @@ class CliProxyTest < CliTestCase
     end
   end
 
+  test "boot --skip-loadbalancer leaves the load balancer host unlocked" do
+    Dash::Configuration::Proxy.any_instance.unstub(:load_balancing?)
+
+    assert_empty recorded_loadbalancer_steps { run_command("boot", "--skip-loadbalancer", fixture: :with_loadbalancer) }
+  end
+
+  test "boot locks a load balancer on a proxy host once" do
+    Dash::Configuration::Proxy.any_instance.unstub(:load_balancing?)
+
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info).returns("")
+
+    round_trips = recorded_commands_and_captures { run_command("boot", fixture: :with_loadbalancer_on_proxy_host) }
+    locked = round_trips.filter_map { |host, command| host if command.include?("mkdir .dash/lock-server") }
+
+    assert_equal [ "1.1.1.1", "1.1.1.2" ], locked.sort
+  end
+
   test "a server lock released while its status is read is retried, not fatal" do
     # Deploy lock acquires, then the server lock is contended, then it frees up.
     Dash::Cli::Proxy.any_instance.stubs(:execute_lock_acquire)
@@ -1225,6 +1242,103 @@ class CliProxyTest < CliTestCase
       end
 
       assert_includes uploads, [ "CF_API_TOKEN=zone-rewriting-token\n", ".dash/proxy/secrets.env", "0600" ]
+
+      steps = recorded_loadbalancer_steps { run_command("reboot", "-y", fixture: :with_loadbalancer_acme) }
+      assert_in_order steps, "upload .dash/proxy/secrets.env", "docker container stop load-balancer"
+    end
+  end
+
+  # `docker run` pulls a missing image itself, so without a pull of its own the
+  # edge is down for the length of it - or for good, when the registry refuses.
+  { "reboot" => [ "reboot", "-y" ], "boot with drifted loadbalancer" => [ "boot" ] }.each do |name, command|
+    test "#{name} pulls the image before stopping the old container" do
+      Dash::Configuration::Proxy.any_instance.unstub(:load_balancing?)
+      stub_loadbalancer_drift
+
+      steps = recorded_loadbalancer_steps { run_command(*command, fixture: :with_loadbalancer) }
+
+      assert_in_order steps,
+        "docker login",
+        LOADBALANCER_PULL,
+        "rm .dash/proxy/secrets.env",
+        "upload .dash/loadbalancer/run_config",
+        "docker container stop load-balancer",
+        "docker container prune",
+        "docker run --name load-balancer"
+    end
+
+    test "#{name} leaves the old container serving when the pull fails" do
+      Dash::Configuration::Proxy.any_instance.unstub(:load_balancing?)
+      stub_loadbalancer_drift
+
+      steps = recorded_loadbalancer_steps(failing: LOADBALANCER_PULL) do
+        error = assert_raises(SSHKit::Runner::ExecuteError) { run_command(*command, fixture: :with_loadbalancer) }
+        assert_match "toomanyrequests", error.message
+      end
+
+      assert_includes steps, LOADBALANCER_PULL
+      assert_loadbalancer_untouched steps
+    end
+
+    # The pull can take minutes, long enough for another app to boot the load
+    # balancer: what the record said before it no longer decides.
+    test "#{name} leaves the old container serving when another app claims it during the pull" do
+      Dash::Configuration::Proxy.any_instance.unstub(:load_balancing?)
+      stub_loadbalancer_drift
+      steps = []
+      SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
+        .with { |*args| args.first == :cat && args[1] == ".dash/loadbalancer/run_config" && steps.include?(LOADBALANCER_PULL) }
+        .returns("other-app other/app some-other-digest")
+
+      recorded_loadbalancer_steps(steps) do
+        error = assert_raises(SSHKit::Runner::ExecuteError) { run_command(*command, fixture: :with_loadbalancer) }
+        assert_match "was booted by other/app with a different proxy/run configuration", error.message
+      end
+
+      assert_includes steps, LOADBALANCER_PULL
+      assert_loadbalancer_untouched steps
+    end
+
+    # Two apps with different proxy hosts share no other host to serialise on.
+    test "#{name} holds the server lock on a dedicated load balancer host" do
+      Dash::Configuration::Proxy.any_instance.unstub(:load_balancing?)
+      stub_loadbalancer_drift
+
+      steps = recorded_loadbalancer_steps(failing: LOADBALANCER_PULL) do
+        assert_raises(SSHKit::Runner::ExecuteError) { run_command(*command, fixture: :with_loadbalancer) }
+      end
+
+      # The run directory first: without it the lock's mkdir fails on a new host
+      # with an error that reads as a held lock.
+      assert_in_order steps, "mkdir -p .dash", "mkdir .dash/lock-server", "docker login", LOADBALANCER_PULL, "rm -r .dash/lock-server"
+      assert_equal 1, steps.grep(/mkdir \.dash\/lock-server/).size
+    end
+
+    test "#{name} leaves the old container serving when its run configuration cannot be recorded" do
+      Dash::Configuration::Proxy.any_instance.unstub(:load_balancing?)
+      stub_loadbalancer_drift
+
+      steps = recorded_loadbalancer_steps(failing: "upload .dash/loadbalancer/run_config") do
+        assert_raises(SSHKit::Runner::ExecuteError) { run_command(*command, fixture: :with_loadbalancer) }
+      end
+
+      assert_includes steps, "upload .dash/loadbalancer/run_config"
+      assert_empty steps.grep(/docker container (stop|prune)|docker run --name load-balancer/)
+    end
+
+    test "#{name} leaves the old container serving when another app owns its run configuration" do
+      Dash::Configuration::Proxy.any_instance.unstub(:load_balancing?)
+      stub_loadbalancer_registry(run_config: "other-app other/app some-other-digest")
+      stub_proxy_state("load-balancer", LOADBALANCER_STALE_STATE)
+
+      steps = recorded_loadbalancer_steps do
+        error = assert_raises(SSHKit::Runner::ExecuteError) { run_command(*command, fixture: :with_loadbalancer) }
+        assert_match "The load balancer on lb.example.com was booted by other/app with a different proxy/run configuration", error.message
+      end
+
+      assert steps.any? { |step| step.include?("docker login") }, steps.join("\n")
+      assert_loadbalancer_untouched steps
+      assert_empty steps.grep(/secrets\.env/), "a refused app must not touch the credentials the owner's container boots with"
     end
   end
 
@@ -1253,6 +1367,34 @@ class CliProxyTest < CliTestCase
       assert_no_match(/docker container prune --force --filter label=org.opencontainers.image.title=dash-loadbalancer/, output)
       # The old container keeps serving.
       assert_match "docker container start load-balancer", output
+    end
+  end
+
+  # Nothing is rebooted, so the other app's record does not fail the boot: it only
+  # keeps this app's hands off the owner's credentials.
+  test "boot with drifted loadbalancer and reboot_on_deploy false warns when another app owns its run configuration" do
+    Dash::Configuration::Proxy.any_instance.unstub(:load_balancing?)
+    Dash::Configuration::Proxy.any_instance.stubs(:reboot_on_deploy?).returns(false)
+    stub_loadbalancer_registry(run_config: "other-app other/app some-other-digest")
+    stub_proxy_state("load-balancer", LOADBALANCER_STALE_STATE)
+
+    run_command("boot", fixture: :with_loadbalancer).tap do |output|
+      assert_match "The loadbalancer on lb.example.com is running with a configuration that no longer matches the deploy config", output
+    end
+
+    steps = recorded_loadbalancer_steps { run_command("boot", fixture: :with_loadbalancer) }
+    assert steps.any? { |step| step.start_with?("docker container start load-balancer") }, steps.join("\n")
+    assert_empty steps.grep(/secrets\.env/), "the owner's container boots with these credentials, not this app's"
+  end
+
+  test "boot with drifted loadbalancer and reboot_on_deploy false still refreshes this app's own credentials" do
+    Dash::Configuration::Proxy.any_instance.unstub(:load_balancing?)
+    Dash::Configuration::Proxy.any_instance.stubs(:reboot_on_deploy?).returns(false)
+    stub_loadbalancer_drift
+
+    with_test_secrets("secrets" => "CF_API_TOKEN=zone-rewriting-token") do
+      steps = recorded_loadbalancer_steps { run_command("boot", fixture: :with_loadbalancer_acme) }
+      assert_includes steps, "upload .dash/proxy/secrets.env"
     end
   end
 
@@ -1324,6 +1466,26 @@ class CliProxyTest < CliTestCase
 
     run_command("loadbalancer", "stop", fixture: :with_loadbalancer).tap do |output|
       assert_match "docker container stop load-balancer", output
+    end
+  end
+
+  # Between a reboot's removal and its `docker run`, a start would create the
+  # container the reboot is about to create.
+  { "start" => "docker container start load-balancer", "stop" => "docker container stop load-balancer" }.each do |subcommand, step|
+    test "loadbalancer #{subcommand} waits for whoever is rebooting the load balancer" do
+      Dash::Configuration::Proxy.any_instance.unstub(:load_balancing?)
+
+      steps = recorded_loadbalancer_steps { run_command("loadbalancer", subcommand, fixture: :with_loadbalancer) }
+      assert_in_order steps, "mkdir -p .dash", "mkdir .dash/lock-server", step, "rm -r .dash/lock-server"
+    end
+
+    # The way back from an outage must not wait for, or fail on, a proxy host.
+    test "loadbalancer #{subcommand} needs no host but the load balancer's" do
+      Dash::Configuration::Proxy.any_instance.unstub(:load_balancing?)
+      SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info).returns("")
+
+      round_trips = recorded_commands_and_captures { run_command("loadbalancer", subcommand, fixture: :with_loadbalancer) }
+      assert_equal [ "lb.example.com" ], round_trips.map(&:first).uniq
     end
   end
 
@@ -1471,11 +1633,16 @@ class CliProxyTest < CliTestCase
     Dash::Configuration::Proxy.any_instance.unstub(:load_balancing?)
     stub_loadbalancer_registry(run_config: "other-app other/app some-other-digest")
 
-    error = assert_raises(SSHKit::Runner::ExecuteError) do
-      run_command("boot", fixture: :with_loadbalancer)
+    steps = recorded_loadbalancer_steps do
+      error = assert_raises(SSHKit::Runner::ExecuteError) do
+        run_command("boot", fixture: :with_loadbalancer)
+      end
+
+      assert_match "The load balancer on lb.example.com was booted by other/app with a different proxy/run configuration", error.message
     end
 
-    assert_match "The load balancer on lb.example.com was booted by other/app with a different proxy/run configuration", error.message
+    assert_loadbalancer_untouched steps
+    assert_empty steps.grep(/secrets\.env/), "a refused app must not touch the credentials the owner's container boots with"
   ensure
     Thread.report_on_exception = true
   end
@@ -1774,6 +1941,46 @@ class CliProxyTest < CliTestCase
   end
 
   private
+    LOADBALANCER_PULL = "docker pull ghcr.io/zoolutions/dash-proxy:#{Dash::Configuration::Proxy::Run::MINIMUM_VERSION}"
+    LOADBALANCER_STALE_STATE = "abc123 ghcr.io/zoolutions/dash-proxy:#{Dash::Configuration::Proxy::Run::MINIMUM_VERSION} stale-digest"
+
+    # What the load balancer host was asked to do, commands and uploads in the
+    # order they ran: the printed output cannot order an upload once it is
+    # stubbed. `failing` names the one command or upload that raises there.
+    def recorded_loadbalancer_steps(steps = [], failing: nil)
+      record = ->(host, step) { steps << step.delete_prefix("/usr/bin/env ") if host.to_s == "lb.example.com" }
+      printer = SSHKit::Backend::Printer.any_instance
+
+      printer.stubs(:upload!).with { |_io, path, **| record.(SSHKit::Backend.current.host, "upload #{path}"); true }
+      printer.stubs(:execute_command).with { |cmd| record.(cmd.host, cmd.to_command); true }
+      if failing
+        printer.stubs(:execute_command)
+          .with { |cmd| cmd.host.to_s == "lb.example.com" && cmd.to_command.include?(failing) && record.(cmd.host, cmd.to_command) }
+          .raises(SSHKit::Command::Failed.new("toomanyrequests"))
+        printer.stubs(:upload!)
+          .with { |_io, path, **| "upload #{path}" == failing && record.(SSHKit::Backend.current.host, failing) }
+          .raises(SSHKit::Command::Failed.new("No space left on device"))
+      end
+
+      yield
+      steps
+    ensure
+      printer.unstub(:execute_command, :upload!)
+    end
+
+    def assert_in_order(steps, *expected)
+      position = -1
+      expected.each do |step|
+        found = steps.each_index.find { |index| index > position && steps[index].include?(step) }
+        assert found, "expected #{step.inspect} next, in:\n#{steps.join("\n")}"
+        position = found
+      end
+    end
+
+    def assert_loadbalancer_untouched(steps)
+      assert_empty steps.grep(/docker container (stop|prune)|docker run --name load-balancer|loadbalancer\/run_config/)
+    end
+
     def stub_cert_container_running(name)
       SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info).returns("")
       SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
@@ -1849,7 +2056,7 @@ class CliProxyTest < CliTestCase
     # Simulate an existing proxy container running with a stale config digest.
     def stub_loadbalancer_drift
       SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info).returns("")
-      stub_proxy_state("load-balancer", "abc123 ghcr.io/zoolutions/dash-proxy:#{Dash::Configuration::Proxy::Run::MINIMUM_VERSION} stale-digest")
+      stub_proxy_state("load-balancer", LOADBALANCER_STALE_STATE)
     end
 
     def stub_proxy_drift(version: Dash::Configuration::Proxy::Run::MINIMUM_VERSION)

@@ -59,6 +59,13 @@ class CliLockTest < CliTestCase
     end
   end
 
+  test "status and release --server reach a dedicated load balancer host" do
+    Dash::Configuration::Proxy.any_instance.unstub(:load_balancing?)
+
+    assert_match "Server lock on lb.example.com:", run_command("status", "--server", fixture: :with_loadbalancer)
+    assert_match "Running /usr/bin/env rm -r .dash/lock-server on lb.example.com", run_command("release", "--server", fixture: :with_loadbalancer)
+  end
+
   test "release --server when there is no server lock" do
     SSHKit::Backend::Abstract.any_instance.stubs(:execute)
       .raises(RuntimeError, "rm: cannot remove '.dash/lock-server': No such file or directory")
@@ -83,7 +90,7 @@ class CliLockTest < CliTestCase
   end
 
   private
-    def run_command(*command)
-      stdouted { Dash::Cli::Lock.start([ *command, "-v", "-c", "test/fixtures/deploy_with_accessories.yml" ]) }
+    def run_command(*command, fixture: :with_accessories)
+      stdouted { Dash::Cli::Lock.start([ *command, "-v", "-c", "test/fixtures/deploy_#{fixture}.yml" ]) }
     end
 end

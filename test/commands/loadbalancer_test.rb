@@ -99,6 +99,19 @@ class CommandsLoadbalancerTest < ActiveSupport::TestCase
     assert_not_equal default_digest, new_loadbalancer_config.run_config_digest
   end
 
+  test "pull" do
+    assert_equal \
+      "docker pull ghcr.io/zoolutions/dash-proxy:#{Dash::Configuration::Proxy::Run::MINIMUM_VERSION}",
+      new_command.pull.join(" ")
+  end
+
+  test "pull fetches the custom proxy.run image that run boots" do
+    @config[:proxy]["run"] = { "registry" => "registry.example.com", "repository" => "mirror/dash-proxy", "version" => "v99.0.0" }
+
+    assert_equal "docker pull registry.example.com/mirror/dash-proxy:v99.0.0", new_command.pull.join(" ")
+    assert_includes new_command.run, "registry.example.com/mirror/dash-proxy:v99.0.0"
+  end
+
   test "start" do
     assert_equal \
       "docker container start load-balancer",

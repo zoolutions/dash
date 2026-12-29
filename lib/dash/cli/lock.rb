@@ -42,6 +42,10 @@ class Dash::Cli::Lock < Dash::Cli::Base
   end
 
   private
+    def server_lock_hosts
+      super | loadbalancer_lock_hosts
+    end
+
     def handle_missing_lock
       yield
     rescue LockMissingError
