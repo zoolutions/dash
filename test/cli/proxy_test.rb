@@ -1244,9 +1244,9 @@ class CliProxyTest < CliTestCase
         "docker login",
         LOADBALANCER_PULL,
         "rm .dash/proxy/secrets.env",
+        "upload .dash/loadbalancer/run_config",
         "docker container stop load-balancer",
         "docker container prune",
-        "upload .dash/loadbalancer/run_config",
         "docker run --name load-balancer"
     end
 
@@ -1261,6 +1261,18 @@ class CliProxyTest < CliTestCase
 
       assert_includes steps, LOADBALANCER_PULL
       assert_loadbalancer_untouched steps
+    end
+
+    test "#{name} leaves the old container serving when its run configuration cannot be recorded" do
+      Dash::Configuration::Proxy.any_instance.unstub(:load_balancing?)
+      stub_loadbalancer_drift
+
+      steps = recorded_loadbalancer_steps(failing: "upload .dash/loadbalancer/run_config") do
+        assert_raises(SSHKit::Runner::ExecuteError) { run_command(*command, fixture: :with_loadbalancer) }
+      end
+
+      assert_includes steps, "upload .dash/loadbalancer/run_config"
+      assert_empty steps.grep(/docker container (stop|prune)|docker run --name load-balancer/)
     end
 
     test "#{name} leaves the old container serving when another app owns its run configuration" do
@@ -1863,7 +1875,7 @@ class CliProxyTest < CliTestCase
 
     # What the load balancer host was asked to do, commands and uploads in the
     # order they ran: the printed output cannot order an upload once it is
-    # stubbed. `failing` names the one command that raises there.
+    # stubbed. `failing` names the one command or upload that raises there.
     def recorded_loadbalancer_steps(failing: nil)
       steps = []
       record = ->(host, step) { steps << step.delete_prefix("/usr/bin/env ") if host.to_s == "lb.example.com" }
@@ -1875,6 +1887,9 @@ class CliProxyTest < CliTestCase
         printer.stubs(:execute_command)
           .with { |cmd| cmd.host.to_s == "lb.example.com" && cmd.to_command.include?(failing) && record.(cmd.host, cmd.to_command) }
           .raises(SSHKit::Command::Failed.new("toomanyrequests"))
+        printer.stubs(:upload!)
+          .with { |_io, path, **| "upload #{path}" == failing && record.(SSHKit::Backend.current.host, failing) }
+          .raises(SSHKit::Command::Failed.new("No space left on device"))
       end
 
       yield

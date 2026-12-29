@@ -4,9 +4,10 @@
 #
 # Unlike the proxy hosts' port-holder handoff this is stop -> run, with
 # everything that can fail or take long - the ownership check, the image pull,
-# the secrets upload - done first, while the old container still serves. The
-# loadbalancer keeps its service state in the config volume, which the
-# replacement container re-mounts, so every app's routes survive the gap.
+# the secrets upload, the record of what is about to run - done first, while
+# the old container still serves. The loadbalancer keeps its service state in
+# the config volume, which the replacement container re-mounts, so every app's
+# routes survive the gap.
 class Dash::Cli::Proxy::LoadbalancerReboot
   READY_TIMEOUT = 30
 
@@ -38,13 +39,14 @@ class Dash::Cli::Proxy::LoadbalancerReboot
 
     sync_proxy_secrets
 
+    # Last before the stop: after the pull, whose failure must not leave a
+    # record of a configuration that never ran, and before the removal, so a
+    # failed write cannot leave the host with no container to serve.
+    claim.claim_run_config(replace: true)
+
     info "Stopping and removing #{DASH.loadbalancer.container_name} on #{host}, if running..."
     execute *DASH.loadbalancer.stop, raise_on_non_zero_exit: false
     execute *DASH.loadbalancer.remove_container
-
-    # Written only now: a failed pull must not leave a record of a
-    # configuration that never ran.
-    claim.claim_run_config(replace: true)
     execute *DASH.loadbalancer.run
 
     wait_until_ready
