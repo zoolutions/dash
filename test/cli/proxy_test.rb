@@ -1307,7 +1307,8 @@ class CliProxyTest < CliTestCase
     end
   end
 
-  # Nothing is rebooted, so there is nothing for the other app's record to refuse.
+  # Nothing is rebooted, so the other app's record does not fail the boot: it only
+  # keeps this app's hands off the owner's credentials.
   test "boot with drifted loadbalancer and reboot_on_deploy false warns when another app owns its run configuration" do
     Dash::Configuration::Proxy.any_instance.unstub(:load_balancing?)
     Dash::Configuration::Proxy.any_instance.stubs(:reboot_on_deploy?).returns(false)
