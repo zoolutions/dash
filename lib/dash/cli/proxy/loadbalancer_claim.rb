@@ -27,26 +27,25 @@ class Dash::Cli::Proxy::LoadbalancerClaim
   end
 
   # Every app sharing a load balancer boots the same container, so their
-  # proxy/run configurations have to agree. A mismatch owned by another app is
-  # an error; a mismatch owned by this app is ordinary drift, reported the same
-  # way the per-host proxy reports it and fixed by `dash proxy reboot`.
+  # proxy/run configurations have to agree: a mismatch owned by another app is
+  # an error. It writes nothing, so a caller can ask before it touches the
+  # credentials or the container the other app's configuration booted.
+  def verify_run_config_owner
+    if run_config_mismatch? && run_config_owner != config.owner_token
+      raise "The load balancer on #{host} was booted by #{repository_in(run_config_owner)} with a different proxy/run configuration. " \
+            "Apps sharing a load balancer must agree on proxy/run - align the configurations or use a different load balancer host."
+    end
+  end
+
+  # A mismatch owned by this app is ordinary drift, reported the same way the
+  # per-host proxy reports it and fixed by `dash proxy reboot`.
   def claim_run_config(replace: false)
-    record = capture_with_info(*commands.read_run_config_record, raise_on_non_zero_exit: false).strip
+    verify_run_config_owner
 
-    if record.present?
-      *owner_parts, digest = record.split(" ")
-      owner = owner_parts.join(" ")
-
-      if digest != config.run_config_digest
-        if owner != config.owner_token
-          raise "The load balancer on #{host} was booted by #{repository_in(owner)} with a different proxy/run configuration. " \
-                "Apps sharing a load balancer must agree on proxy/run - align the configurations or use a different load balancer host."
-        elsif !replace
-          warn "The load balancer on #{host} is running with a configuration that no longer matches the deploy config - " \
-               "run `dash proxy reboot` to apply the new configuration."
-          return
-        end
-      end
+    if run_config_mismatch? && !replace
+      warn "The load balancer on #{host} is running with a configuration that no longer matches the deploy config - " \
+           "run `dash proxy reboot` to apply the new configuration."
+      return
     end
 
     execute *commands.ensure_directory
@@ -60,6 +59,20 @@ class Dash::Cli::Proxy::LoadbalancerClaim
 
     def commands
       DASH.loadbalancer
+    end
+
+    def run_config_mismatch?
+      run_config_record.any? && run_config_record.last != config.run_config_digest
+    end
+
+    def run_config_owner
+      run_config_record[0...-1].join(" ")
+    end
+
+    # "<owner token> <digest>", split on spaces; empty when nothing is recorded.
+    # Read once: checking the owner early must not cost the claim a second round trip.
+    def run_config_record
+      @run_config_record ||= capture_with_info(*commands.read_run_config_record, raise_on_non_zero_exit: false).split(" ")
     end
 
     # Owner tokens are "<service-and-destination> <repository>"; the repository

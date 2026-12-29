@@ -25,6 +25,10 @@ class Dash::Commands::Loadbalancer < Dash::Commands::Base
       *loadbalancer_config.run.run_command
   end
 
+  def pull
+    docker :pull, loadbalancer_config.run.image
+  end
+
   def start
     docker :container, :start, container_name
   end

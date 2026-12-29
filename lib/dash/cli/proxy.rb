@@ -98,6 +98,21 @@ class Dash::Cli::Proxy < Dash::Cli::Base
           # `test -f` once it has been.
           execute *DASH.loadbalancer.prepare_boot
 
+          # The same drift detection the proxy hosts get: a loadbalancer booted
+          # with a different config digest reboots below (or warns, when
+          # automatic reboot is off) instead of serving a stale config forever.
+          state = Dash::Commands::Proxy::State.parse(
+            capture_with_info(*DASH.loadbalancer.inspect_state, raise_on_non_zero_exit: false)
+          )
+
+          drifted = state.exists? && state.digest.to_s != DASH.loadbalancer_config.run_config_digest
+          claim = Dash::Cli::Proxy::LoadbalancerClaim.new(host, self)
+
+          # Before the secrets: an app the record refuses must not replace the
+          # credentials the owner's container boots with. A drifted loadbalancer
+          # that is not rebooted keeps its container, and claims nothing.
+          claim.verify_run_config_owner if auto_reboot || !drifted
+
           # The load balancer terminates TLS and owns the cache, so its host
           # needs the proxy secrets (acme credentials, cache store) just like
           # the proxy hosts do.
@@ -116,14 +131,7 @@ class Dash::Cli::Proxy < Dash::Cli::Base
             Dash::Cli::App::SslCertificates.new(host, role, self).run
           end
 
-          # The same drift detection the proxy hosts get: a loadbalancer booted
-          # with a different config digest reboots below (or warns, when
-          # automatic reboot is off) instead of serving a stale config forever.
-          state = Dash::Commands::Proxy::State.parse(
-            capture_with_info(*DASH.loadbalancer.inspect_state, raise_on_non_zero_exit: false)
-          )
-
-          if state.exists? && state.digest.to_s != DASH.loadbalancer_config.run_config_digest
+          if drifted
             if auto_reboot
               # Leave the old loadbalancer serving until its reboot below.
               lb_drifted << host.to_s
@@ -132,7 +140,7 @@ class Dash::Cli::Proxy < Dash::Cli::Base
               execute *DASH.loadbalancer.start_or_run
             end
           else
-            Dash::Cli::Proxy::LoadbalancerClaim.new(host, self).claim_run_config
+            claim.claim_run_config
             execute *DASH.loadbalancer.start_or_run
           end
         end
