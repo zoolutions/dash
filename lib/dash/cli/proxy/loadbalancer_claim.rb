@@ -31,10 +31,14 @@ class Dash::Cli::Proxy::LoadbalancerClaim
   # an error. It writes nothing, so a caller can ask before it touches the
   # credentials or the container the other app's configuration booted.
   def verify_run_config_owner
-    if run_config_mismatch? && run_config_owner != config.owner_token
+    if run_config_refused?
       raise "The load balancer on #{host} was booted by #{repository_in(run_config_owner)} with a different proxy/run configuration. " \
             "Apps sharing a load balancer must agree on proxy/run - align the configurations or use a different load balancer host."
     end
+  end
+
+  def run_config_refused?
+    run_config_mismatch? && run_config_owner != config.owner_token
   end
 
   # A mismatch owned by this app is ordinary drift, reported the same way the

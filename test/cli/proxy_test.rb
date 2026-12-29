@@ -1316,7 +1316,21 @@ class CliProxyTest < CliTestCase
 
     run_command("boot", fixture: :with_loadbalancer).tap do |output|
       assert_match "The loadbalancer on lb.example.com is running with a configuration that no longer matches the deploy config", output
-      assert_match "docker container start load-balancer", output
+    end
+
+    steps = recorded_loadbalancer_steps { run_command("boot", fixture: :with_loadbalancer) }
+    assert steps.any? { |step| step.start_with?("docker container start load-balancer") }, steps.join("\n")
+    assert_empty steps.grep(/secrets\.env/), "the owner's container boots with these credentials, not this app's"
+  end
+
+  test "boot with drifted loadbalancer and reboot_on_deploy false still refreshes this app's own credentials" do
+    Dash::Configuration::Proxy.any_instance.unstub(:load_balancing?)
+    Dash::Configuration::Proxy.any_instance.stubs(:reboot_on_deploy?).returns(false)
+    stub_loadbalancer_drift
+
+    with_test_secrets("secrets" => "CF_API_TOKEN=zone-rewriting-token") do
+      steps = recorded_loadbalancer_steps { run_command("boot", fixture: :with_loadbalancer_acme) }
+      assert_includes steps, "upload .dash/proxy/secrets.env"
     end
   end
 

@@ -110,13 +110,16 @@ class Dash::Cli::Proxy < Dash::Cli::Base
 
           # Before the secrets: an app the record refuses must not replace the
           # credentials the owner's container boots with. A drifted loadbalancer
-          # that is not rebooted keeps its container, and claims nothing.
+          # that is not rebooted keeps its container, so there the refusal only
+          # leaves the credentials alone.
           claim.verify_run_config_owner if auto_reboot || !drifted
 
           # The load balancer terminates TLS and owns the cache, so its host
           # needs the proxy secrets (acme credentials, cache store) just like
           # the proxy hosts do.
-          if (lb_run = DASH.loadbalancer_config.run).secrets?
+          if claim.run_config_refused?
+            info "Leaving the proxy secrets on #{host} to the app that booted the loadbalancer"
+          elsif (lb_run = DASH.loadbalancer_config.run).secrets?
             execute *DASH.loadbalancer.ensure_proxy_directory
             upload! lb_run.secrets_io, lb_run.secrets_path, mode: "0600"
           else
