@@ -437,7 +437,7 @@ class Dash::Cli::Proxy < Dash::Cli::Base
       end
     when "start"
       if DASH.config.proxy.load_balancing?
-        modify(lock: true, server_lock: true) do
+        with_loadbalancer_lock do
           on(DASH.config.proxy.effective_loadbalancer) do |host|
             execute *DASH.registry.login
             # start_or_run falls through to `docker run` on a host with no
@@ -454,7 +454,7 @@ class Dash::Cli::Proxy < Dash::Cli::Base
       end
     when "stop"
       if DASH.config.proxy.load_balancing?
-        modify(lock: true, server_lock: true) do
+        with_loadbalancer_lock do
           on(DASH.config.proxy.effective_loadbalancer) do |host|
             execute *DASH.loadbalancer.stop, raise_on_non_zero_exit: false
           end
@@ -721,10 +721,26 @@ class Dash::Cli::Proxy < Dash::Cli::Base
       hosts
     end
 
-    # `boot --skip-loadbalancer` leaves the load balancer alone, so it does not
-    # make a deploy that needs it wait.
+    # Only what the command touches: `boot --skip-loadbalancer` leaves the load
+    # balancer alone, so it does not make a deploy that needs it wait.
     def server_lock_hosts
-      options[:skip_loadbalancer] ? super : super | loadbalancer_lock_hosts
+      if @loadbalancer_only
+        loadbalancer_lock_hosts
+      elsif options[:skip_loadbalancer]
+        super
+      else
+        super | loadbalancer_lock_hosts
+      end
+    end
+
+    # Starting or stopping the load balancer by hand is how an outage is ended, so it
+    # needs neither the proxy hosts nor the deploy lock on the primary one - either may
+    # be down. The lock on its own host is enough: every reboot of it holds that too.
+    def with_loadbalancer_lock
+      @loadbalancer_only = true
+      modify(server_lock: true) { yield }
+    ensure
+      @loadbalancer_only = false
     end
 
     def boots_loadbalancer?

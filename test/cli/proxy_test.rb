@@ -1476,7 +1476,16 @@ class CliProxyTest < CliTestCase
       Dash::Configuration::Proxy.any_instance.unstub(:load_balancing?)
 
       steps = recorded_loadbalancer_steps { run_command("loadbalancer", subcommand, fixture: :with_loadbalancer) }
-      assert_in_order steps, "mkdir .dash/lock-server", step, "rm -r .dash/lock-server"
+      assert_in_order steps, "mkdir -p .dash", "mkdir .dash/lock-server", step, "rm -r .dash/lock-server"
+    end
+
+    # The way back from an outage must not wait for, or fail on, a proxy host.
+    test "loadbalancer #{subcommand} needs no host but the load balancer's" do
+      Dash::Configuration::Proxy.any_instance.unstub(:load_balancing?)
+      SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info).returns("")
+
+      round_trips = recorded_commands_and_captures { run_command("loadbalancer", subcommand, fixture: :with_loadbalancer) }
+      assert_equal [ "lb.example.com" ], round_trips.map(&:first).uniq
     end
   end
 

@@ -329,7 +329,7 @@ module Dash::Cli
         # The lock is a mkdir inside the run directory, and a missing parent fails
         # it with the error a held lock gives: a host outside DASH.hosts (a
         # dedicated load balancer) that never had one would be waited on in vain.
-        ensure_run_directory(DASH.hosts | server_lock_hosts)
+        ensure_run_directory(server_lock_hosts)
 
         timeout = DASH.lock_wait_timeout
         interval = DASH.lock_wait_interval
