@@ -326,7 +326,10 @@ module Dash::Cli
       end
 
       def acquire_server_lock_now
-        ensure_run_directory
+        # The lock is a mkdir inside the run directory, and a missing parent fails
+        # it with the error a held lock gives: a host outside DASH.hosts (a
+        # dedicated load balancer) that never had one would be waited on in vain.
+        ensure_run_directory(DASH.hosts | server_lock_hosts)
 
         timeout = DASH.lock_wait_timeout
         interval = DASH.lock_wait_interval
@@ -443,6 +446,12 @@ module Dash::Cli
 
       def server_lock_hosts
         DASH.proxy_hosts.presence || DASH.hosts
+      end
+
+      # For what boots, replaces or stops the load balancer container: two apps sharing
+      # a dedicated load balancer may have no other host in common to serialise on.
+      def loadbalancer_lock_hosts
+        DASH.config.load_balancing? ? [ DASH.config.proxy.effective_loadbalancer ] : []
       end
 
       # An interrupt inside acquire_lock is not released: whether the mkdir landed is unknown,
@@ -648,8 +657,8 @@ module Dash::Cli
       # Every lock acquire wants the run directory to exist, but the sweep is idempotent
       # and a process only needs it once per host - the deploy lock and the server lock
       # were paying for it twice.
-      def ensure_run_directory
-        pending = DASH.hosts.map(&:to_s) - DASH.run_directory_ensured_on
+      def ensure_run_directory(hosts = DASH.hosts)
+        pending = hosts.map(&:to_s) - DASH.run_directory_ensured_on
         return if pending.empty?
 
         on(pending) do

@@ -717,6 +717,12 @@ class Dash::Cli::Proxy < Dash::Cli::Base
       hosts
     end
 
+    # `boot --skip-loadbalancer` leaves the load balancer alone, so it does not
+    # make a deploy that needs it wait.
+    def server_lock_hosts
+      options[:skip_loadbalancer] ? super : super | loadbalancer_lock_hosts
+    end
+
     def boots_loadbalancer?
       DASH.config.proxy.load_balancing? && !options[:skip_loadbalancer]
     end

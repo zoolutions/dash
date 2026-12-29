@@ -43,7 +43,12 @@ class Dash::Cli::Proxy::LoadbalancerClaim
 
   # A mismatch owned by this app is ordinary drift, reported the same way the
   # per-host proxy reports it and fixed by `dash proxy reboot`.
+  #
+  # Reads the record again: an image pull may lie between an earlier
+  # verify_run_config_owner and this write, and an app on a dash that does not
+  # lock this host can have claimed it meanwhile.
   def claim_run_config(replace: false)
+    @run_config_record = nil
     verify_run_config_owner
 
     if run_config_mismatch? && !replace
@@ -74,7 +79,6 @@ class Dash::Cli::Proxy::LoadbalancerClaim
     end
 
     # "<owner token> <digest>", split on spaces; empty when nothing is recorded.
-    # Read once: checking the owner early must not cost the claim a second round trip.
     def run_config_record
       @run_config_record ||= capture_with_info(*commands.read_run_config_record, raise_on_non_zero_exit: false).split(" ")
     end
