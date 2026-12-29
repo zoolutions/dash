@@ -1469,6 +1469,17 @@ class CliProxyTest < CliTestCase
     end
   end
 
+  # Between a reboot's removal and its `docker run`, a start would create the
+  # container the reboot is about to create.
+  { "start" => "docker container start load-balancer", "stop" => "docker container stop load-balancer" }.each do |subcommand, step|
+    test "loadbalancer #{subcommand} waits for whoever is rebooting the load balancer" do
+      Dash::Configuration::Proxy.any_instance.unstub(:load_balancing?)
+
+      steps = recorded_loadbalancer_steps { run_command("loadbalancer", subcommand, fixture: :with_loadbalancer) }
+      assert_in_order steps, "mkdir .dash/lock-server", step, "rm -r .dash/lock-server"
+    end
+  end
+
   test "loadbalancer logs" do
     Dash::Configuration::Proxy.any_instance.unstub(:load_balancing?)
 

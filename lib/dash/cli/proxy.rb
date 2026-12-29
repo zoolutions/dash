@@ -437,23 +437,27 @@ class Dash::Cli::Proxy < Dash::Cli::Base
       end
     when "start"
       if DASH.config.proxy.load_balancing?
-        on(DASH.config.proxy.effective_loadbalancer) do |host|
-          execute *DASH.registry.login
-          # start_or_run falls through to `docker run` on a host with no
-          # container, so this is a volume-creating path too and gets the same
-          # bridge boot and reboot do (zoolutions/dash#168). It also makes the
-          # apps-config directory the bind mount would otherwise have docker
-          # create root-owned.
-          execute *DASH.loadbalancer.prepare_boot
-          execute *DASH.loadbalancer.start_or_run
+        modify(lock: true, server_lock: true) do
+          on(DASH.config.proxy.effective_loadbalancer) do |host|
+            execute *DASH.registry.login
+            # start_or_run falls through to `docker run` on a host with no
+            # container, so this is a volume-creating path too and gets the same
+            # bridge boot and reboot do (zoolutions/dash#168). It also makes the
+            # apps-config directory the bind mount would otherwise have docker
+            # create root-owned.
+            execute *DASH.loadbalancer.prepare_boot
+            execute *DASH.loadbalancer.start_or_run
+          end
         end
       else
         puts "Load balancing is not configured"
       end
     when "stop"
       if DASH.config.proxy.load_balancing?
-        on(DASH.config.proxy.effective_loadbalancer) do |host|
-          execute *DASH.loadbalancer.stop, raise_on_non_zero_exit: false
+        modify(lock: true, server_lock: true) do
+          on(DASH.config.proxy.effective_loadbalancer) do |host|
+            execute *DASH.loadbalancer.stop, raise_on_non_zero_exit: false
+          end
         end
       else
         puts "Load balancing is not configured"

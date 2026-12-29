@@ -238,7 +238,8 @@ class Views::Docs::Pages::Commands < DocsUI::Page
 
         Commands that touch the proxy, and `dash prune`, also hold the shared
         server lock, which is released first, so a cancel can leave it too.
-        Proxy commands take it on the load balancer host too. It is shared by
+        The proxy commands that hold it take it on the load balancer host as
+        well, except `dash proxy boot --skip-loadbalancer`. It is shared by
         every app and destination on those hosts and `--json` does not report
         it: read `dash lock status --server`, and run
         `dash lock release --server` only when nothing that takes it is
